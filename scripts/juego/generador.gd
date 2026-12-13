@@ -113,3 +113,86 @@ static func proyectil(tipo: String) -> ImageTexture:
 					a = f * clampf(1.0 - absf(py - cy) / (cy * (0.4 + 0.6 * px / w)), 0.0, 1.0)
 			img.set_pixel(x, y, Color(1, 1, 1, a))
 	return ImageTexture.create_from_image(img)
+
+## Proyectil del jugador ya compuesto (halo + núcleos + punta) en UNA textura, para
+## dibujarlo con una sola llamada. Pensada para la capa aditiva: se guarda opaca con
+## el aporte de luz en el color (negro = no suma nada). Mide 32x16 unidades del mundo
+## (se dibuja en un rectángulo de 32x16 y se escala si es crítico).
+## capas: [tipo, centro_x, largo, ancho, color] con las mismas texturas de proyectil().
+static func proyectil_compuesto(capas: Array, w := 32.0, h := 16.0, res := 2) -> ImageTexture:
+	var iw := int(w * res)
+	var ih := int(h * res)
+	var img := Image.create(iw, ih, false, Image.FORMAT_RGBA8)
+	var fuentes := {}
+	for c in capas:
+		if not fuentes.has(c[0]):
+			if c[0] == "punto":
+				fuentes[c[0]] = null
+			else:
+				fuentes[c[0]] = proyectil(c[0]).get_image()
+	for y in ih:
+		for x in iw:
+			var p := Vector2((x + 0.5) / res - w * 0.5, (y + 0.5) / res - h * 0.5)
+			var luz := Color(0, 0, 0, 1)
+			for c in capas:
+				var cx: float = c[1]
+				var largo: float = c[2]
+				var ancho: float = c[3]
+				var col: Color = c[4]
+				var a := 0.0
+				if c[0] == "punto":
+					# halo radial (como Datos.tex_brillo): radio = largo
+					var d := (p - Vector2(cx, 0)).length() / largo
+					if d < 0.35:
+						a = lerpf(1.0, 0.55, d / 0.35)
+					elif d < 1.0:
+						a = lerpf(0.55, 0.0, (d - 0.35) / 0.65)
+				else:
+					var u := (p.x - cx) / largo + 0.5
+					var v := p.y / ancho + 0.5
+					if u < 0.0 or u >= 1.0 or v < 0.0 or v >= 1.0:
+						continue
+					var src: Image = fuentes[c[0]]
+					a = src.get_pixel(int(u * src.get_width()), int(v * src.get_height())).a
+				luz.r += col.r * col.a * a
+				luz.g += col.g * col.a * a
+				luz.b += col.b * col.a * a
+			luz.r = minf(luz.r, 1.0)
+			luz.g = minf(luz.g, 1.0)
+			luz.b = minf(luz.b, 1.0)
+			img.set_pixel(x, y, luz)
+	return ImageTexture.create_from_image(img)
+
+## Bala enemiga ya compuesta (contorno oscuro, cuerpo, reflejo y brillo) para radio 4;
+## se escala con el radio real. Ocupa 2*(4+1.2) unidades = 10.4; se hornea a x4.
+static func bala_enemiga(color: Color) -> ImageTexture:
+	const R := 4.0
+	const RES := 4
+	var ext := R + 1.2
+	var n := int(ceil(ext * 2.0 * RES))
+	var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
+	var circulos := [
+		[Vector2.ZERO, R + 1.2, Color(0.08, 0.02, 0.06, 0.9)],
+		[Vector2.ZERO, R, color.darkened(0.15)],
+		[Vector2(-0.25, -0.25) * R, R * 0.62, color.lightened(0.35)],
+		[Vector2(-0.35, -0.35) * R, R * 0.28, Color(1, 1, 1, 0.95)],
+	]
+	for y in n:
+		for x in n:
+			var p := Vector2((x + 0.5) / RES - ext, (y + 0.5) / RES - ext)
+			var out := Color(0, 0, 0, 0)
+			for c in circulos:
+				if p.distance_to(c[0]) <= c[1]:
+					out = out.blend(c[2])
+			img.set_pixel(x, y, out)
+	return ImageTexture.create_from_image(img)
+
+## Disco blanco liso (humo): un rectángulo con textura en vez de un polígono de círculo.
+static func disco() -> ImageTexture:
+	const N := 32
+	var img := Image.create(N, N, false, Image.FORMAT_RGBA8)
+	for y in N:
+		for x in N:
+			var d := Vector2(x + 0.5 - N / 2.0, y + 0.5 - N / 2.0).length()
+			img.set_pixel(x, y, Color(1, 1, 1, clampf(N / 2.0 - d, 0.0, 1.0)))
+	return ImageTexture.create_from_image(img)

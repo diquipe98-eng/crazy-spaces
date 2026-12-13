@@ -32,7 +32,7 @@ static func crear(j, indice: int, vida: float) -> Tipos.Jefe:
 	e.vuelta = int((indice - 1) / float(Datos.JEFES.size()))
 	e.nombre = def.nombre if e.vuelta == 0 else "%s Ω%d" % [def.nombre, e.vuelta + 1]
 	e.indice = indice
-	e.textura = def.textura
+	e.textura = Datos.ruta_jefe(def)
 	e.escala = def.escala
 	e.radio = def.radio
 	e.color = def.color
@@ -151,6 +151,7 @@ static func _pausa(e: Tipos.Jefe) -> float:
 
 ## Con la vida baja el casco echa humo y suelta pequeñas explosiones.
 static func _danos_visibles(j, e: Tipos.Jefe, dt: float) -> void:
+	JefeArte.efectos(j, e, dt)   # humo y chispas de los boquetes (fase 2)
 	var frac := e.vida / e.vida_max
 	if frac > 0.7 or e.visibilidad < 0.5:
 		return

@@ -119,3 +119,4 @@ class Asteroide:
 	var giro := 0.2
 	var solido := false
 	var textura: Texture2D
+	var escala := 2.0

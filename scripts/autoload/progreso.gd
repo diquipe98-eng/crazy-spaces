@@ -10,6 +10,9 @@ var registros: Array = []   ## [{puntaje, tiempo, nivel, jefes, nave, subido}] o
                             ## subido = ya está en la tabla global (o se jugó con sesión)
 var tutorial: Dictionary = {}   ## ventanas de tutorial ya vistas (id -> true)
 var piloto := ""                ## nombre elegido en la bienvenida ("" = primera vez)
+var banco := 0                  ## chatarra guardada entre partidas (se gasta en piezas)
+var piezas: Dictionary = {}     ## piezas compradas (id -> true)
+var diseno: Dictionary = {}     ## nave armada: ranura -> id de pieza
 
 func _ready() -> void:
 	var c := ConfigFile.new()
@@ -20,8 +23,16 @@ func _ready() -> void:
 		nave_equipada = c.get_value("hangar", "nave", "drift")
 		tutorial = c.get_value("tutorial", "visto", {})
 		piloto = c.get_value("perfil", "nombre", "")
+		banco = c.get_value("hangar", "banco", 0)
+		piezas = c.get_value("hangar", "piezas", {})
+		diseno = c.get_value("hangar", "diseno", {})
 	if not nave_desbloqueada(nave_equipada):
 		nave_equipada = "drift"
+	if diseno.is_empty():
+		diseno = Datos.diseno_de_plantilla(nave_equipada)   # guardados de antes de las piezas
+	for r in Datos.RANURAS:
+		if not pieza_disponible(String(diseno.get(r, ""))):
+			diseno[r] = "drift_" + r
 
 ## "Repetir tutorial" del menú: la próxima partida vuelve a ser de aprendizaje.
 func reiniciar_tutorial() -> void:
@@ -39,6 +50,9 @@ func guardar() -> void:
 	c.set_value("records", "tiempo", mejor_tiempo)
 	c.set_value("records", "lista", registros)
 	c.set_value("hangar", "nave", nave_equipada)
+	c.set_value("hangar", "banco", banco)
+	c.set_value("hangar", "piezas", piezas)
+	c.set_value("hangar", "diseno", diseno)
 	c.set_value("tutorial", "visto", tutorial)
 	c.set_value("perfil", "nombre", piloto)
 	c.save(RUTA)
@@ -91,6 +105,39 @@ static func limpiar_nombre(n: String) -> String:
 
 func nave_desbloqueada(id: String) -> bool:
 	return mejor_puntaje >= int(Datos.nave(id).puntaje)
+
+## Una pieza se puede equipar si se compró o si su plantilla está desbloqueada por récord.
+func pieza_disponible(id: String) -> bool:
+	var p := Datos.pieza(id)
+	return p.id == id and (piezas.has(id) or nave_desbloqueada(String(p.nave)))
+
+func comprar_pieza(id: String) -> bool:
+	var p := Datos.pieza(id)
+	if pieza_disponible(id) or banco < int(p.precio):
+		return false
+	banco -= int(p.precio)
+	piezas[id] = true
+	guardar()
+	return true
+
+func equipar_diseno(d: Dictionary) -> void:
+	for r in Datos.RANURAS:
+		if pieza_disponible(String(d.get(r, ""))):
+			diseno[r] = d[r]
+	nave_equipada = String(Datos.pieza(diseno.casco).nave)   # tabla global y récords: la del casco
+	guardar()
+
+## Clave de textura de la nave armada (para Datos.tex / Neon.sprite).
+func ruta_nave() -> String:
+	var plantilla := Datos.plantilla_de(diseno)
+	return "res://art/naves/%s.png" % plantilla if plantilla != "" else Ensamblador.registrar(diseno)
+
+## Al terminar una partida: la chatarra que quedó + un extra por puntaje van al banco.
+func depositar(chatarra: int, puntaje: int) -> int:
+	var total := maxi(0, chatarra) + puntaje / Datos.BANCO_PUNTOS_POR_CHATARRA
+	banco += total
+	guardar()
+	return total
 
 ## Registra una partida. Devuelve true si es nuevo récord de puntaje.
 func registrar(puntaje: int, tiempo: float, nivel: int, jefes: int, nave := "") -> bool:

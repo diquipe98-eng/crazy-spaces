@@ -51,17 +51,28 @@ const ESCOMBRO := 7    ## trozo de metal oscuro girando
 const RAMPA_FUEGO := [Color(1, 1, 0.92), Color(1, 0.86, 0.35), Color(1, 0.52, 0.16), Color(0.85, 0.18, 0.12), Color(0.35, 0.08, 0.1)]
 
 var particulas: Array[Particula] = []
+var _reuso := 0
+var _cache_arrastre := {}
 var anillos: Array[Anillo] = []
 var textos: Array[TextoFlotante] = []
 var retardadas: Array = []          ## explosiones secundarias programadas
 var sacudida_pedida := 0.0
+var vista := Rect2(-1e9, -1e9, 2e9, 2e9)   ## lo visible (lo pone Dibujo cada cuadro)
 var destello_pantalla := 0.0        ## fogonazo blanco a pantalla completa (lo dibuja el HUD)
 
 func _particula(pos: Vector2, vel: Vector2, vida: float, color: Color, tam: float, tipo: int, arrastre := 0.92, crece := 0.0) -> Particula:
+	var p: Particula
 	if particulas.size() >= Datos.MAX_PARTICULAS:
-		# las chispas viejas ceden lugar a lo nuevo
-		particulas.pop_front()
-	var p := Particula.new()
+		# lleno: se recicla la partícula más vieja que quede (recorre en anillo, sin
+		# desplazar el arreglo como hacía pop_front)
+		_reuso = (_reuso + 1) % particulas.size()
+		p = particulas[_reuso]
+		p.rot = 0.0
+		p.giro = 0.0
+		p.tex = null
+	else:
+		p = Particula.new()
+		particulas.append(p)
 	p.pos = pos
 	p.vel = vel
 	p.vida = vida
@@ -71,10 +82,20 @@ func _particula(pos: Vector2, vel: Vector2, vida: float, color: Color, tam: floa
 	p.tipo = tipo
 	p.arrastre = arrastre
 	p.crece = crece
-	particulas.append(p)
 	return p
 
+## Cuántas partículas crear de verdad: ninguna fuera de pantalla y menos cuando el
+## tope está casi lleno (en pleno caos no se notan y es lo que más cuesta).
+func _cantidad(n: int, pos: Vector2) -> int:
+	if not vista.grow(120.0).has_point(pos):
+		return 0
+	var carga := float(particulas.size()) / Datos.MAX_PARTICULAS
+	if carga > 0.55:
+		return maxi(1, roundi(n * lerpf(1.0, 0.3, minf(1.0, (carga - 0.55) / 0.45))))
+	return n
+
 func chispas(pos: Vector2, n: int, color: Color, rapidez := 160.0, vida := 0.35, dir := Vector2.ZERO, apertura := PI) -> void:
+	n = _cantidad(n, pos)
 	for i in n:
 		var a := randf() * TAU
 		if dir != Vector2.ZERO:
@@ -83,16 +104,19 @@ func chispas(pos: Vector2, n: int, color: Color, rapidez := 160.0, vida := 0.35,
 		_particula(pos, v, vida * randf_range(0.6, 1.2), color, randf_range(1.2, 2.2), CHISPA, 0.9)
 
 func pixeles(pos: Vector2, n: int, color: Color, rapidez := 120.0, vida := 0.6) -> void:
+	n = _cantidad(n, pos)
 	for i in n:
 		var v := Vector2.from_angle(randf() * TAU) * rapidez * sqrt(randf())
 		_particula(pos, v, vida * randf_range(0.6, 1.3), color, float(randi_range(2, 3)), PIXEL, 0.93)
 
 func brasas(pos: Vector2, n: int, rapidez := 70.0) -> void:
+	n = _cantidad(n, pos)
 	for i in n:
 		var v := Vector2.from_angle(randf() * TAU) * rapidez * randf_range(0.3, 1.0)
 		_particula(pos, v, randf_range(0.7, 1.4), Color(1, randf_range(0.5, 0.8), 0.2), randf_range(1.0, 1.8), BRASA, 0.95)
 
 func escombros(pos: Vector2, n: int, rapidez := 150.0) -> void:
+	n = _cantidad(n, pos)
 	for i in n:
 		var v := Vector2.from_angle(randf() * TAU) * rapidez * randf_range(0.4, 1.1)
 		var p := _particula(pos, v, randf_range(0.6, 1.1), Color(0.22, 0.2, 0.28).lerp(Color(0.45, 0.4, 0.45), randf()), randf_range(2.0, 4.0), ESCOMBRO, 0.95)
@@ -142,6 +166,7 @@ func humo(pos: Vector2, tam := 5.0, vida := 0.6) -> void:
 func explosion(pos: Vector2, tam: float, color: Color, grande := false) -> void:
 	destello(pos, tam * (2.8 if grande else 2.2), Color(1, 0.95, 0.85), 0.2 if not grande else 0.32)
 	var n_fuego := int(clampf(tam * 0.8, 8, 30))
+	n_fuego = _cantidad(n_fuego, pos)
 	for i in n_fuego:
 		var v := Vector2.from_angle(randf() * TAU) * randf_range(10, tam * 3.4)
 		_particula(pos + v * 0.05, v, randf_range(0.3, 0.6) * (1.4 if grande else 1.0), Color.WHITE, randf_range(tam * 0.2, tam * 0.4), FUEGO, 0.87, tam * 0.3)
@@ -189,17 +214,32 @@ func numero(pos: Vector2, valor: float, critico := false) -> void:
 	textos.append(t)
 
 func actualizar(dt: float) -> void:
-	for p in particulas:
+	# arrastre^(dt*60): pocos valores distintos, se calcula una vez por cuadro
+	_cache_arrastre.clear()
+	var k := 60.0 * dt
+	var vivas := 0
+	for i in particulas.size():
+		var p: Particula = particulas[i]
 		p.vida -= dt
+		if p.vida <= 0.0:
+			continue
 		p.pos += p.vel * dt
-		p.vel *= pow(p.arrastre, dt * 60.0)
-		p.tam = maxf(0.2, p.tam + p.crece * dt)
-		p.rot += p.giro * dt
+		var f = _cache_arrastre.get(p.arrastre)
+		if f == null:
+			f = pow(p.arrastre, k)
+			_cache_arrastre[p.arrastre] = f
+		p.vel *= f
+		if p.crece != 0.0:
+			p.tam = maxf(0.2, p.tam + p.crece * dt)
+		if p.giro != 0.0:
+			p.rot += p.giro * dt
 		if p.tipo == HUMO:
 			p.vel.y -= 6.0 * dt
 		elif p.tipo == BRASA:
 			p.vel += Vector2(randf_range(-40, 40), randf_range(-40, 40)) * dt
-	particulas = particulas.filter(func(p): return p.vida > 0.0)
+		particulas[vivas] = p   # compacta en el sitio (sin crear un arreglo nuevo)
+		vivas += 1
+	particulas.resize(vivas)
 	for r in anillos:
 		r.vida -= dt
 	anillos = anillos.filter(func(r): return r.vida > 0.0)
@@ -229,13 +269,16 @@ func limpiar() -> void:
 
 # ---------------------------------------------------------------- dibujo
 func dibujar_base(ci: CanvasItem) -> void:
+	var disco := Dibujo.tex_disco()
 	for p in particulas:
+		if not vista.has_point(p.pos):
+			continue
 		var a := clampf(p.vida / p.maxv, 0.0, 1.0)
 		match p.tipo:
 			HUMO:
 				var c := p.color
 				c.a *= a * 0.8
-				ci.draw_circle(p.pos, p.tam, c)
+				ci.draw_texture_rect(disco, Rect2(p.pos - Vector2(p.tam, p.tam), Vector2(p.tam, p.tam) * 2.0), false, c)
 			PIXEL:
 				var c := p.color
 				c.a = a
@@ -257,6 +300,8 @@ func dibujar_base(ci: CanvasItem) -> void:
 func dibujar_brillo(ci: CanvasItem) -> void:
 	var brillo := Datos.tex_brillo
 	for p in particulas:
+		if not vista.has_point(p.pos):
+			continue
 		var a := clampf(p.vida / p.maxv, 0.0, 1.0)
 		match p.tipo:
 			CHISPA:

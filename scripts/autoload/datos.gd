@@ -8,10 +8,15 @@ extends Node
 # ---------------------------------------------------------------------------
 ## Segundos que tarda la amenaza en subir 1 punto. Más bajo = más difícil.
 const SEGUNDOS_POR_AMENAZA := 55.0
-## Tope de enemigos vivos a la vez (rendimiento en teléfonos).
-const MAX_ENEMIGOS := 64
+## Tope de enemigos vivos a la vez. En web y teléfonos es menor (ver _ready).
+var MAX_ENEMIGOS := 140
 const MAX_BALAS_ENEMIGAS := 320
 const MAX_PARTICULAS := 700
+
+## Daño extra del cañón principal con disparo manual (compensa no tener autoapuntado).
+const DISPARO_MANUAL_DANO := 1.15
+## Desviación del stick derecho a partir de la cual se apunta y dispara.
+const DISPARO_STICK_ZONA := 0.35
 
 ## Zoom de la cámara: menor que 1 muestra más espacio alrededor de la nave.
 const ZOOM_CAMARA := 0.68
@@ -105,8 +110,28 @@ static func xp_para_nivel(nivel: int) -> int:
 #   Oleadas: aparición x1.5, vida x1.45                        => ~x2.2 de presión.
 # Cada etapa estrena una raza (campo "etapa" de ENEMIGOS) y un modelo nuevo de cada una.
 # ---------------------------------------------------------------------------
-const ETAPA_APARICION := 1.5
+const ETAPA_APARICION := 1.5   ## (antes de la v2 del director; ya no se usa en oleadas)
 const ETAPA_VIDA := 1.45
+
+# ---------------------------------------------------------------------------
+# Director de presión (juego.gd, sección "Director de presión")
+# La vida de cada enemigo sale de TU daño (dps_estimado, suavizado): una build fuerte
+# recibe enemigos más duros y más numerosos, una débil no se ahoga en esponjas.
+#   vida = vida_tipo * (poder / DIR_PODER_REF)^DIR_EXPONENTE * crecimiento(tiempo, etapa)
+# Exponente < 1: mejorar se sigue notando (x2 de daño = enemigos x1.68 de vida).
+# Además mantiene un número objetivo de enemigos vivos, con ciclos de tensión:
+# sube ~33 s, llega una HORDA que te rodea y hay un respiro corto.
+# ---------------------------------------------------------------------------
+const DIR_PODER_REF := 37.0          ## daño/s de una nave inicial
+const DIR_EXPONENTE := 0.75
+const DIR_VIDA_POR_MIN := 0.06       ## crecimiento de vida por minuto (independiente del poder)
+const DIR_VIDA_POR_ETAPA := 0.15
+const DIR_VIVOS_BASE := 8.0          ## enemigos vivos buscados al empezar
+const DIR_VIVOS_POR_MIN := 6.0
+const DIR_VIVOS_POR_ETAPA := 14.0
+const DIR_CICLO_SEG := 45.0          ## duración de un ciclo de tensión
+const DIR_HORDA_EN := 33.0           ## segundo del ciclo en que llega la horda
+const DIR_PRIMER_CICLO_SEG := 40.0   ## antes de esto no hay hordas (aprender a jugar)
 const ETAPA_JEFE_DENSIDAD := 1.25
 const ETAPA_JEFE_RITMO := 1.2
 const ETAPA_JEFE_DURACION := 1.35
@@ -136,9 +161,16 @@ const RAREZAS := [
 	{"nombre": "COMÚN", "color": Color("9fb0d8")},
 	{"nombre": "RARA", "color": Color("55a7ff")},
 	{"nombre": "ÉPICA", "color": Color("d178ff")},
+	{"nombre": "PACTO", "color": Color("ff5a5a")},       ## gran ventaja con un precio: cambia la partida
+	{"nombre": "EVOLUCIÓN", "color": Color("ffd34d")},   ## arma al máximo + su compañera
 ]
-const PROB_RAREZA_NORMAL := [64.0, 28.0, 8.0]
-const PROB_RAREZA_JEFE := [20.0, 50.0, 30.0]
+## Peso de cada rareza al sortear (común, rara, épica, pacto). Las evoluciones no se
+## sortean: si hay una disponible ocupa siempre la primera carta.
+const PROB_RAREZA_NORMAL := [62.0, 27.0, 7.0, 4.0]
+const PROB_RAREZA_JEFE := [12.0, 40.0, 26.0, 22.0]
+## Robo de vida: como mucho una curación cada tantos segundos (sin tope, al final de la
+## partida, con ~17 bajas/s, curaba sin parar).
+const ROBO_VIDA_ESPERA := 3.0
 
 const MEJORAS := [
 	{"id": "dmg", "n": "Núcleo de impacto", "d": "+18% de daño de todos tus proyectiles", "rar": 0, "max": 8},
@@ -158,9 +190,23 @@ const MEJORAS := [
 	{"id": "missile", "n": "Misiles rastreadores", "d": "Salva de misiles guiados a blancos distintos (+1 misil por nivel)", "rar": 2, "max": 3, "arma": "misil"},
 	{"id": "bomb", "n": "Bomba de fragmentación", "d": "Habilidad: lanza tú la bomba (E / clic derecho / botón BOMBA). +1 carga por nivel", "rar": 2, "max": 3, "arma": "bomba"},
 	{"id": "explode", "n": "Núcleo inestable", "d": "Los enemigos destruidos explotan y encadenan explosiones", "rar": 2, "max": 3},
-	{"id": "leech", "n": "Recuperación de emergencia", "d": "+3% de probabilidad de recuperar 1 vida por baja", "rar": 2, "max": 4},
-	{"id": "glass", "n": "Cañón de cristal", "d": "+70% de daño, pero −1 vida máxima", "rar": 2, "max": 1, "cond": "vida_mayor_1"},
+	{"id": "leech", "n": "Recuperación de emergencia", "d": "+4% de probabilidad de recuperar 1 vida por baja (máx. 1 cada 3 s)", "rar": 2, "max": 4},
 	{"id": "overclock", "n": "Sobrecarga del núcleo", "d": "+8% de daño. Siempre disponible", "rar": 0, "max": 99},
+	# --- PACTOS: ventaja enorme con un precio real (uno de cada, más frecuentes tras un jefe) ---
+	{"id": "glass", "n": "Cañón de cristal", "d": "+70% de daño, pero −1 vida máxima", "rar": 3, "max": 1, "cond": "vida_mayor_1"},
+	{"id": "gatillo", "n": "Gatillo loco", "d": "+60% de cadencia, pero cada disparo hace −22% de daño", "rar": 3, "max": 1},
+	{"id": "pesado", "n": "Blindaje pesado", "d": "+2 vidas máximas y +1 escudo, pero −18% de velocidad y dash más lento", "rar": 3, "max": 1},
+	{"id": "avaricia", "n": "Contrato de avaricia", "d": "+50% de XP y chatarra, pero los enemigos tienen +25% de vida", "rar": 3, "max": 1},
+	{"id": "frio", "n": "Sangre fría", "d": "+15% de crítico y +80% de daño crítico, pero −20% de cadencia", "rar": 3, "max": 1},
+	{"id": "aliento", "n": "Último aliento", "d": "Con 1 sola vida: +90% de daño y +45% de cadencia. Pero −1 vida máxima", "rar": 3, "max": 1, "cond": "vida_mayor_1"},
+	{"id": "caos", "n": "Núcleo caótico", "d": "Cada mejora que eliges trae otra común gratis, pero aparecen +30% de enemigos", "rar": 3, "max": 1},
+	# --- EVOLUCIONES: "req" = mejoras y nivel necesarios ---
+	{"id": "evo_laser", "n": "Rayo prismático", "d": "Los láseres atraviesan +2, +15% de crítico, +50% de daño crítico y +15% de daño", "rar": 4, "max": 1, "req": {"multi": 4, "crit": 2}},
+	{"id": "evo_dron", "n": "Enjambre", "d": "+2 drones y todos disparan un 40% más rápido", "rar": 4, "max": 1, "req": {"drone": 3, "rate": 2}},
+	{"id": "evo_orbita", "n": "Halo guardián", "d": "+2 orbes y los orbes hacen +60% de daño", "rar": 4, "max": 1, "req": {"orbit": 3, "shield": 1}},
+	{"id": "evo_nova", "n": "Singularidad", "d": "El pulso es un 35% más grande y hace +60% de daño", "rar": 4, "max": 1, "req": {"nova": 3, "magnet": 2}},
+	{"id": "evo_misil", "n": "Tormenta de misiles", "d": "+3 misiles por salva y +30% de daño de misil", "rar": 4, "max": 1, "req": {"missile": 3, "explode": 1}},
+	{"id": "evo_bomba", "n": "Bombardeo orbital", "d": "+2 cargas de bomba y se recargan un 40% más rápido", "rar": 4, "max": 1, "req": {"bomb": 3, "speed": 2}},
 ]
 
 ## Orden y arte de las ranuras del arsenal (armas permanentes).
@@ -268,6 +314,8 @@ var _cache_tex := {}
 var _cache_silueta := {}
 
 func _ready() -> void:
+	if OS.has_feature("web") or OS.has_feature("mobile"):
+		MAX_ENEMIGOS = 100
 	# Fuente pixel nítida (sin antialias) para toda la interfaz.
 	fuente = load("res://art/fuente/CrazyPixel-Regular.ttf")
 	fuente.antialiasing = TextServer.FONT_ANTIALIASING_NONE
@@ -318,8 +366,118 @@ func mejora(id: String) -> Dictionary:
 			return m
 	return {}
 
+# ---------------------------------------------------------------------------
+# Piezas de nave (hangar). Cada nave de NAVES es una PLANTILLA de 4 piezas; sus
+# rasgos se reparten entre ellas, así que equipar las 4 de una plantilla da
+# exactamente la nave original. Mezclarlas combina los rasgos (ver combinar()).
+# Se compran con la chatarra del banco; las de una plantilla desbloqueada por
+# récord son gratis. El arte sale de Ensamblador (recortes de la nave plantilla).
+# ---------------------------------------------------------------------------
+const RANURAS := ["casco", "alas", "motor", "arma"]
+const NOMBRE_RANURA := {"casco": "CASCO", "alas": "ALAS", "motor": "MOTOR", "arma": "ARMA"}
+## Qué rasgo de la plantilla aporta cada ranura ("inicio" = armas con las que empieza).
+const RASGOS_RANURA := {
+	"casco": ["vida", "escudo", "revivir", "inicio"],
+	"alas": ["crit", "perfora", "dano"],
+	"motor": ["vel", "dash", "cadencia"],
+	"arma": ["dano", "vel_bala"],
+}
+## El daño se reparte entre arma y alas (exponentes que suman 1: la plantilla queda igual).
+const REPARTO_DANO := {"arma": 0.7, "alas": 0.3}
+const RASGOS_MULT := ["dano", "cadencia", "vel", "vel_bala", "dash"]   ## el resto se suma
+const PRECIO_PIEZA_BASE := 40.0
+const PRECIO_PIEZA_CRECE := 1.42      ## por cada plantilla más avanzada
+const PRECIO_RANURA := {"casco": 1.2, "alas": 1.0, "motor": 0.8, "arma": 1.3}
+## Banco: al terminar una partida se guarda la chatarra que quedó + puntaje / esto.
+const BANCO_PUNTOS_POR_CHATARRA := 200
+
+var _piezas := {}
+
+## {id, nave, ranura, nombre, precio, mod, inicio}. id = "<nave>_<ranura>".
+func pieza(id: String) -> Dictionary:
+	if _piezas.is_empty():
+		for i in NAVES.size():
+			var n: Dictionary = NAVES[i]
+			for r in RANURAS:
+				var mod := {}
+				for k in RASGOS_RANURA[r]:
+					if k == "dano" and n.mod.has(k):
+						mod[k] = pow(float(n.mod[k]), REPARTO_DANO[r])
+					elif k != "inicio" and n.mod.has(k):
+						mod[k] = n.mod[k]
+				var precio := 0 if i == 0 else int(round(PRECIO_PIEZA_BASE * pow(PRECIO_PIEZA_CRECE, i) * PRECIO_RANURA[r] / 5.0) * 5)
+				_piezas["%s_%s" % [n.id, r]] = {"id": "%s_%s" % [n.id, r], "nave": n.id, "ranura": r,
+					"nombre": n.nombre, "precio": precio, "mod": mod,
+					"inicio": n.get("inicio", []) if r == "casco" else [], "orden": i}
+	if _piezas.has(id):
+		return _piezas[id]
+	# id desconocido (guardado viejo o pieza retirada): la pieza base de esa ranura
+	var r := id.get_slice("_", 1)
+	return _piezas.get("drift_" + r, _piezas["drift_casco"])
+
+func piezas_de_ranura(r: String) -> Array:
+	var out := []
+	for n in NAVES:
+		out.append(pieza("%s_%s" % [n.id, r]))
+	return out
+
+func diseno_de_plantilla(nave_id: String) -> Dictionary:
+	var d := {}
+	for r in RANURAS:
+		d[r] = "%s_%s" % [nave_id, r]
+	return d
+
+## Plantilla cuyas 4 piezas forman el diseño ("" si es un diseño mezclado).
+func plantilla_de(d: Dictionary) -> String:
+	var n := String(pieza(d.get("casco", "drift_casco")).nave)
+	for r in RANURAS:
+		if pieza(d.get(r, "")).get("nave", "") != n:
+			return ""
+	return n
+
+## Rasgos combinados de un diseño, con la misma forma que NAVES: {mod, inicio, color, nombre, rasgo}.
+func combinar(d: Dictionary) -> Dictionary:
+	var mod := {}
+	var inicio := []
+	for r in RANURAS:
+		var p := pieza(d.get(r, "drift_" + r))
+		for k in p.mod:
+			if k in RASGOS_MULT:
+				mod[k] = float(mod.get(k, 1.0)) * float(p.mod[k])
+			else:
+				mod[k] = mod.get(k, 0) + p.mod[k]
+		for m in p.inicio:
+			if m not in inicio:
+				inicio.append(m)
+	var casco := nave(pieza(d.get("casco", "drift_casco")).nave)
+	var plantilla := plantilla_de(d)
+	return {"mod": mod, "inicio": inicio, "color": casco.color,
+		"nombre": nave(plantilla).nombre if plantilla != "" else "DISEÑO PROPIO",
+		"rasgo": nave(plantilla).rasgo if plantilla != "" else describir_rasgos(mod, inicio)}
+
+func describir_rasgos(mod: Dictionary, inicio: Array) -> String:
+	var t := []
+	if mod.has("crit"): t.append("+%d%% crítico" % roundi(mod.crit * 100.0))
+	if mod.has("perfora"): t.append("perfora %d" % mod.perfora)
+	if mod.has("escudo"): t.append("%d escudo" % mod.escudo)
+	if mod.has("revivir"): t.append("renace una vez")
+	if mod.has("dash") and mod.dash < 1.0: t.append("dash cada %.1f s" % (JUGADOR_BASE.dash_recarga * mod.dash))
+	for m in inicio:
+		t.append("empieza con " + String(mejora(m).n).to_lower())
+	return ("Mezcla: " + ", ".join(t) + ".") if t.size() else "Mezcla equilibrada."
+
 func nave(id: String) -> Dictionary:
 	for n in NAVES:
 		if n.id == id:
 			return n
 	return NAVES[0]
+
+## Sprite del enemigo: el render 3D (tools/blender/naves3d.py --enemigos) o el pixel art viejo.
+func ruta_enemigo(tipo: String, modelo: int) -> String:
+	var r := "res://art/enemigos3d/%s_%d.png" % [tipo, modelo]
+	return r if ResourceLoader.exists(r) else "res://art/enemigos/%s_%d.png" % [tipo, modelo]
+
+## Sprite del jefe: el generado por JefeArte (mismas medidas que el pixel art viejo).
+func ruta_jefe(def: Dictionary) -> String:
+	var r := JefeArte.registrar(String(def.id))   # pixel art procedural y animado
+	return r if r != "" else String(def.textura)

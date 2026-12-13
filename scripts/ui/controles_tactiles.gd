@@ -3,7 +3,8 @@ extends Control
 ##  Mitad izquierda: joystick flotante (aparece donde apoyas el pulgar) o
 ##  arrastre relativo (la nave copia el movimiento del dedo), según Ajustes.
 ##  Derecha: botón grande de DASH con su recarga, REPARAR con costo y pausa.
-## Disparo automático con autoapuntado: no hace falta un botón de fuego.
+## Disparo automático con autoapuntado; con DISPARO MANUAL, un segundo joystick
+## flotante en la mitad derecha apunta y dispara mientras lo mantienes.
 
 var juego
 var _dedo_mov := -1
@@ -19,6 +20,20 @@ var _bomba_punta := Vector2.ZERO
 const ARRASTRE_BOMBA := 70.0   ## píxeles de arrastre para el alcance máximo
 
 const RADIO_JOY := 42.0
+var _dedo_apunte := -1
+var _apunte_base := Vector2.ZERO
+var _apunte_punta := Vector2.ZERO
+
+## Disparo manual: dirección del joystick derecho (ZERO si no hay dedo o está en el centro).
+func vector_apuntado() -> Vector2:
+	if _dedo_apunte < 0:
+		return Vector2.ZERO
+	var v := _apunte_punta - _apunte_base
+	return v.normalized() if v.length() > 8.0 else Vector2.ZERO
+
+func _mitad_movimiento() -> float:
+	# con disparo manual la mitad derecha es para apuntar
+	return 0.5 if Ajustes.modo_disparo == "manual" else 0.62
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -85,13 +100,23 @@ func _input(ev: InputEvent) -> void:
 				_dedos_boton[ev.index] = b
 				_pulso[b] = 0.15
 				_accion(b)
-			elif _dedo_mov < 0 and (ev.position.x < get_viewport_rect().size.x * 0.62 or Ajustes.modo_control == "arrastre"):
+			elif Ajustes.modo_disparo == "manual" and _dedo_apunte < 0 and ev.position.x >= get_viewport_rect().size.x * 0.5:
+				_dedo_apunte = ev.index
+				_apunte_base = ev.position
+				_apunte_punta = ev.position
+			elif _dedo_mov < 0 and (ev.position.x < get_viewport_rect().size.x * _mitad_movimiento() or (Ajustes.modo_control == "arrastre" and Ajustes.modo_disparo != "manual")):
 				_dedo_mov = ev.index
 				_base = ev.position
 				_punta = ev.position
 				_ultimo = ev.position
 		else:
 			_soltar(ev.index)
+		get_viewport().set_input_as_handled()
+	elif ev is InputEventScreenDrag and ev.index == _dedo_apunte:
+		_apunte_punta = ev.position
+		var ra := RADIO_JOY * Ajustes.tamano_joystick
+		if _apunte_base.distance_to(_apunte_punta) > ra * 1.35:
+			_apunte_base = _apunte_punta + (_apunte_base - _apunte_punta).normalized() * ra * 1.35
 		get_viewport().set_input_as_handled()
 	elif ev is InputEventScreenDrag and ev.index == _dedo_bomba:
 		_bomba_punta = ev.position
@@ -112,6 +137,8 @@ func _soltar(i: int) -> void:
 		if juego and juego.estado == "jugando":
 			if not juego.arrojar_bomba(_apunte_bomba()):
 				Audio.sfx("ui_error", -6.0)
+	if i == _dedo_apunte:
+		_dedo_apunte = -1
 	if i == _dedo_mov:
 		_dedo_mov = -1
 		_arrastre = Vector2.ZERO
@@ -167,6 +194,17 @@ func _draw() -> void:
 	elif _dedo_mov >= 0:
 		draw_circle(_punta, 16.0, Color(0.45, 0.85, 1.0, 0.25 * op))
 		draw_arc(_punta, 16.0, 0, TAU, 24, Color(0.6, 0.9, 1.0, 0.5 * op), 1.5, true)
+	# joystick de apuntado (disparo manual), en naranja
+	if Ajustes.modo_disparo == "manual":
+		if _dedo_apunte >= 0:
+			var ra := RADIO_JOY * Ajustes.tamano_joystick
+			draw_circle(_apunte_base, ra, Color(0.2, 0.08, 0.04, 0.35 * op))
+			draw_arc(_apunte_base, ra, 0, TAU, 40, Color(1.0, 0.6, 0.3, 0.6 * op), 2.0, true)
+			var pa := _apunte_base + (_apunte_punta - _apunte_base).limit_length(ra)
+			draw_circle(pa, ra * 0.42, Color(1.0, 0.6, 0.3, 0.55 * op))
+		elif juego.tiempo < 6.0:
+			var tv := get_viewport_rect().size
+			Texto.dibujar(self, Vector2(tv.x * 0.7, tv.y * 0.5), "DESLIZA AQUÍ PARA APUNTAR Y DISPARAR", 7, Color(1.0, 0.8, 0.6, 0.75 * op), HORIZONTAL_ALIGNMENT_CENTER)
 	var rs := _rects()
 	# DASH con su recarga en el borde
 	var d: Dictionary = rs.dash

@@ -21,6 +21,12 @@ var ef := Efectos.new()
 var enemigos: Array = []
 var balas: Array = []
 var balas_enemigas: Array = []
+## Rejilla espacial de enemigos (no jefes), se rehace cuando hace falta: celda -> Array.
+## Así cada bala y cada enemigo solo miran a sus vecinos y no a todos.
+const CELDA := 96.0
+var _rejilla := {}
+var _jefes_vivos: Array = []
+const CARRIL := {"grunt": 0.54, "gunner": 0.72, "diver": 0.28, "tank": 0.12}
 var recogibles: Array = []
 var potenciadores: Array = []
 var asteroides: Array = []
@@ -49,6 +55,11 @@ var espera_jefe_hasta := Datos.PRIMER_JEFE_SEG + Datos.JEFE_ESPERA_MAX_SEG
 var recompensa_jefe := false
 
 var _t_oleada := 0.45
+var _cursor := Input.CURSOR_ARROW
+var banco_ganado := 0        ## chatarra que esta partida mandó al banco (pantalla de fin)
+var poder := Datos.DIR_PODER_REF     ## daño/s suavizado que usa el director
+var _ciclo := 0.0                    ## segundos dentro del ciclo de tensión actual
+var _horda_hecha := false
 var _t_pot := Datos.POT_PRIMERO_SEG
 var _bonus_minuto := 60.0
 var _t_puntos := 0.0
@@ -75,9 +86,10 @@ func _ready() -> void:
 	_ruido.seed = randi()
 	_ruido.frequency = 0.12
 	camara.zoom = Vector2(Datos.ZOOM_CAMARA, Datos.ZOOM_CAMARA)
-	for i in 8:
-		_tex_asteroides.append(Generador.asteroide(randi_range(8, 15), randi(), i % 4 == 3, i % 3 == 0))
+	Dibujo.precalentar()
+	_cargar_asteroides()
 	_registrar_accion_bomba()
+	_registrar_accion_disparar()
 	if "--tactil" in OS.get_cmdline_user_args():
 		Ajustes.forzar_tactil(true)
 	nueva_partida()
@@ -96,9 +108,37 @@ static func _registrar_accion_bomba() -> void:
 	mando.button_index = JOY_BUTTON_Y
 	InputMap.action_add_event("bomba", mando)
 
+## Disparo manual: clic izquierdo o gatillo derecho (el stick derecho dispara solo al moverlo).
+static func _registrar_accion_disparar() -> void:
+	if InputMap.has_action("disparar"):
+		return
+	InputMap.add_action("disparar", 0.3)
+	var raton := InputEventMouseButton.new()
+	raton.button_index = MOUSE_BUTTON_LEFT
+	InputMap.action_add_event("disparar", raton)
+	var gatillo := InputEventJoypadMotion.new()
+	gatillo.axis = JOY_AXIS_TRIGGER_RIGHT
+	gatillo.axis_value = 1.0
+	InputMap.action_add_event("disparar", gatillo)
+
+func manual() -> bool:
+	return Ajustes.modo_disparo == "manual"
+
+## Lee el apuntado manual de este cuadro: [dirección (o ZERO), ¿dispara?].
+## Prioridad: stick derecho > joystick táctil derecho > ratón.
+func _leer_apuntado() -> Array:
+	var stick := Vector2(Input.get_joy_axis(0, JOY_AXIS_RIGHT_X), Input.get_joy_axis(0, JOY_AXIS_RIGHT_Y))
+	if stick.length() > Datos.DISPARO_STICK_ZONA:
+		return [stick.normalized(), true]
+	if tactil.activo():
+		var v: Vector2 = tactil.vector_apuntado()
+		return [v, v != Vector2.ZERO]
+	var dir := get_global_mouse_position() - N.pos
+	return [dir.normalized() if dir.length() > 4.0 else Vector2.ZERO, Input.is_action_pressed("disparar")]
+
 func nueva_partida() -> void:
 	_terminar_tutorial()
-	N = Nave.new(self, Progreso.nave_equipada)
+	N = Nave.new(self, Progreso.nave_equipada, Progreso.diseno)
 	N.pos = Vector2.ZERO
 	enemigos.clear(); balas.clear(); balas_enemigas.clear(); recogibles.clear(); potenciadores.clear()
 	ef.limpiar()
@@ -109,10 +149,11 @@ func nueva_partida() -> void:
 	costo_reparar = Datos.REPARAR_COSTO_INICIAL; costo_reroll = Datos.REROLL_COSTO_INICIAL
 	iman_t = 0.0; jefe = null; jefes_derrotados = 0; arena = {}; singularidad = 0.0
 	prox_jefe = Datos.PRIMER_JEFE_SEG; espera_jefe_hasta = prox_jefe + Datos.JEFE_ESPERA_MAX_SEG
+	poder = maxf(Datos.DIR_PODER_REF, N.dps_estimado()); _ciclo = 0.0; _horda_hecha = false
 	_t_oleada = 0.45; _t_pot = Datos.POT_PRIMERO_SEG; _bonus_minuto = 60.0; _oleada_critica = false
 	_muerte_t = 0.0; _explosiones_jefe.clear(); recompensa_jefe = false; _anuncio_etapa_t = 0.0
 	# las naves avanzadas empiezan con armas: cuentan como nivel de esa mejora
-	for m in Datos.nave(N.id).get("inicio", []):
+	for m in N.inicio:
 		mejoras_tomadas[m] = int(mejoras_tomadas.get(m, 0)) + 1
 		N.aplicar_mejora(m)
 	_sembrar_asteroides()
@@ -193,6 +234,10 @@ func _process(delta: float) -> void:
 		sacudir(minf(ef.sacudida_pedida, 30.0))
 		ef.sacudida_pedida = 0.0
 	_camara(delta)
+	var cursor := Input.CURSOR_CROSS if estado == "jugando" and manual() and not tactil.activo() else Input.CURSOR_ARROW
+	if cursor != _cursor:
+		_cursor = cursor
+		Input.set_default_cursor_shape(cursor)
 	capa_base.queue_redraw()
 	capa_brillo.queue_redraw()
 	capa_textos.queue_redraw()
@@ -212,14 +257,15 @@ func actualizar(dt: float) -> void:
 	if tactil.activo():
 		entrada += tactil.vector_movimiento()
 		arrastre = tactil.consumir_arrastre() / camara.zoom.x
+	if manual():
+		var ap := _leer_apuntado()
+		N.manual_dir = ap[0]
+		N.manual_fuego = ap[1]
 	if not N.muerta:
 		N.actualizar(dt, entrada, arrastre)
 	# oleadas (no durante el jefe)
 	if jefe == null and singularidad <= 0.0:
-		_t_oleada -= dt
-		if _t_oleada <= 0.0:
-			_generar_grupo()
-			_t_oleada = _intervalo_oleada() * randf_range(0.78, 1.16)
+		_director(dt)
 	_programar_jefe()
 	if tiempo >= 240.0 and not _oleada_critica:
 		_oleada_critica = true
@@ -312,15 +358,72 @@ func etapa() -> int:
 	return jefes_derrotados
 
 func _mult_vida() -> float:
-	var base: float = 1.0 + min(5.0, pow(max(0.0, amenaza - 1.0), 1.08) * 0.07 + min(0.24, tiempo / 180.0 * 0.24))
-	return base * pow(Datos.ETAPA_VIDA, etapa())
+	var por_poder := pow(maxf(1.0, poder / Datos.DIR_PODER_REF), Datos.DIR_EXPONENTE)
+	return por_poder * (1.0 + tiempo / 60.0 * Datos.DIR_VIDA_POR_MIN + etapa() * Datos.DIR_VIDA_POR_ETAPA) * N.vida_enemigos_mult
 
 func _mult_vel() -> float:
 	return 0.97 * (1.0 + min(0.55, (amenaza - 1.0) * 0.07) + min(0.24, tiempo / 180.0 * 0.24))
 
-func _intervalo_oleada() -> float:
-	var base: float = max(0.5, 1.3 - min(0.8, (amenaza - 1.0) * 0.12 + min(0.25, tiempo / 180.0 * 0.25)))
-	return maxf(0.12, base / pow(Datos.ETAPA_APARICION, etapa()))
+# =====================================================================
+# Director de presión: cuántos enemigos hay y cuándo llega la horda
+# =====================================================================
+## Intensidad del ciclo (0..1): sube hasta la horda y luego hay un respiro.
+func intensidad() -> float:
+	if tiempo < Datos.DIR_PRIMER_CICLO_SEG:
+		return 0.5
+	if _ciclo < Datos.DIR_HORDA_EN:
+		return _ciclo / Datos.DIR_HORDA_EN
+	return 0.0   # respiro tras la horda
+
+## Enemigos vivos que busca el director ahora mismo.
+func objetivo_vivos() -> int:
+	var base := Datos.DIR_VIVOS_BASE + tiempo / 60.0 * Datos.DIR_VIVOS_POR_MIN + etapa() * Datos.DIR_VIVOS_POR_ETAPA
+	var pulso := lerpf(0.65, 1.15, intensidad())
+	if _horda_hecha and _ciclo >= Datos.DIR_HORDA_EN:
+		pulso = 0.45
+	return clampi(roundi(base * pulso * N.enemigos_mult), 4, int(Datos.MAX_ENEMIGOS * 0.9))
+
+func _vivos_normales() -> int:
+	var n := 0
+	for e in enemigos:
+		if not e.muerto and not e.es_jefe:
+			n += 1
+	return n
+
+func _director(dt: float) -> void:
+	# el poder sigue a tu daño con retraso (~15 s): justo después de mejorar arrasas
+	poder = lerpf(poder, maxf(Datos.DIR_PODER_REF, N.dps_estimado()), 1.0 - exp(-dt / 15.0))
+	if tiempo >= Datos.DIR_PRIMER_CICLO_SEG:
+		_ciclo += dt
+		if _ciclo >= Datos.DIR_HORDA_EN and not _horda_hecha:
+			_horda_hecha = true
+			_horda()
+		if _ciclo >= Datos.DIR_CICLO_SEG:
+			_ciclo = 0.0
+			_horda_hecha = false
+	_t_oleada -= dt
+	if _t_oleada > 0.0:
+		return
+	_t_oleada = randf_range(0.25, 0.4)
+	var falta := objetivo_vivos() - _vivos_normales()
+	if falta > 0:
+		_generar_grupo(clampi(1 + falta / 6, 1, 6))
+
+## La horda: un anillo de enemigos que entra desde fuera de la pantalla por todos lados.
+func _horda() -> void:
+	var n := mini(10 + etapa() * 5 + int(tiempo / 60.0) * 2, Datos.MAX_ENEMIGOS - enemigos.size())
+	if n <= 0:
+		return
+	var tipo := _elegir_tipo()
+	var r := media_vista().length() + 30.0
+	var giro := randf() * TAU
+	for i in n:
+		_generar_enemigo(tipo if randf() < 0.7 else _elegir_tipo(), i == 0 and etapa() > 0)
+		enemigos[-1].pos = N.pos + Vector2.from_angle(giro + i * TAU / n) * r
+	anuncio("¡HORDA!", "TE RODEAN · %d NAVES" % n, 2.0)
+	ef.comic(N.pos + Vector2(0, -90), "INCOMING!", Color("ff7892"), 18, 0.9)
+	sacudir(5)
+	Audio.sfx("alarma_jefe")
 
 func _prob_elite() -> float:
 	return min(0.4, 0.02 + tiempo / 180.0 * 0.12 + max(0.0, amenaza - 1.0) * 0.008 + etapa() * 0.04)
@@ -354,15 +457,10 @@ func _posicion_aparicion() -> Vector2:
 		2: return N.pos + Vector2(randf_range(-m.x, m.x), m.y)
 	return N.pos + Vector2(-m.x, randf_range(-m.y, m.y))
 
-func _generar_grupo() -> void:
+func _generar_grupo(n := 1) -> void:
 	if enemigos.size() >= Datos.MAX_ENEMIGOS:
 		return
 	var tipo := _elegir_tipo()
-	var n := 1
-	if randf() < min(0.8, 0.2 + min(0.36, tiempo / 180.0 * 0.36) + max(0.0, amenaza - 1.0) * 0.05):
-		n += 1
-	if n < 3 and randf() < clampf((tiempo - 150.0) / 70.0 * 0.3, 0.0, 0.3):
-		n += 1
 	n = min(n, Datos.MAX_ENEMIGOS - enemigos.size())
 	var elite := randf() < _prob_elite()
 	for i in n:
@@ -385,8 +483,9 @@ func _generar_enemigo(tipo: String, elite: bool) -> void:
 	e.nivel = ["grunt", "weaver", "gunner", "diver", "tank"].find(tipo) + 1 + (3 if elite else 0)
 	# cada etapa estrena un modelo nuevo de cada raza (mezclado con los anteriores)
 	var modelo := mini(etapa(), 4) if randf() < 0.7 else randi() % (mini(etapa(), 4) + 1)
-	e.textura = "res://art/enemigos/%s_%d.png" % [tipo, modelo]
-	e.escala = d.escala
+	e.textura = Datos.ruta_enemigo(tipo, modelo)
+	# los sprites 3D son más grandes que los de 84 px: la escala se normaliza por el ancho
+	e.escala = d.escala * 84.0 / Datos.tex(e.textura).get_width()
 	e.color = d.color
 	e.radio = max(11.0, 84.0 * d.escala * 0.35)
 	e.disparo = randf_range(0.6, 1.8)
@@ -405,6 +504,7 @@ func _generar_enemigo(tipo: String, elite: bool) -> void:
 # =====================================================================
 func _actualizar_enemigos(dt: float) -> void:
 	var lejos := media_vista().length() * 2.2
+	_rehacer_rejilla()
 	for e in enemigos:
 		if e.muerto or e.absorbido:
 			continue
@@ -429,19 +529,47 @@ func _actualizar_enemigos(dt: float) -> void:
 					e.empuje = Vector2.ZERO
 		_contacto_jugador(e)
 
+func _rehacer_rejilla() -> void:
+	_rejilla.clear()
+	_jefes_vivos.clear()
+	for e in enemigos:
+		if e.muerto:
+			continue
+		if e.es_jefe:
+			_jefes_vivos.append(e)
+			continue
+		var k := Vector2i(floori(e.pos.x / CELDA), floori(e.pos.y / CELDA))
+		var lista = _rejilla.get(k)
+		if lista == null:
+			_rejilla[k] = [e]
+		else:
+			lista.append(e)
+
+## Enemigos (no jefes) de las celdas que tocan el rectángulo [a, b] (b >= a).
+func _vecinos(a: Vector2, b: Vector2, salida: Array) -> void:
+	salida.clear()
+	for cy in range(floori(a.y / CELDA), floori(b.y / CELDA) + 1):
+		for cx in range(floori(a.x / CELDA), floori(b.x / CELDA) + 1):
+			var lista = _rejilla.get(Vector2i(cx, cy))
+			if lista != null:
+				salida.append_array(lista)
+
+var _tmp_vecinos: Array = []
+
 func _mover_hacia(e: Tipos.Enemigo, dt: float, rapidez: float) -> Dictionary:
 	var dvec := N.pos - e.pos
 	var d = max(dvec.length(), 0.001)
 	var n = dvec / d
 	var sep := Vector2.ZERO
-	for o in enemigos:
-		if o == e or o.muerto or o.es_jefe:
+	_vecinos(e.pos - Vector2(68, 68), e.pos + Vector2(68, 68), _tmp_vecinos)
+	for o in _tmp_vecinos:
+		if o == e or o.muerto:
 			continue
 		var od = e.pos - o.pos
 		var l = od.length()
 		if l < 68.0 and l > 0.001:
 			sep += od / l * (68.0 - l) / 68.0
-	var carril: float = {"grunt": 0.54, "gunner": 0.72, "diver": 0.28, "tank": 0.12}.get(e.tipo, 0.5)
+	var carril: float = CARRIL.get(e.tipo, 0.5)
 	var vaiven := sin(e.t * 1.3 + e.fase) * carril
 	var v = (n + Vector2(-n.y, n.x) * vaiven + sep * 0.92).normalized()
 	e.pos += v * rapidez * dt
@@ -688,7 +816,8 @@ func matar_enemigo(e: Tipos.Enemigo, sin_cadena := false) -> void:
 		_soltar("chatarra", e.pos + Vector2(8, -5), 3)
 	elif randf() < 0.08:
 		_soltar("chatarra", e.pos, 1)
-	if N.robo_vida > 0.0 and N.vida < N.vida_max and randf() < N.robo_vida:
+	if N.robo_vida > 0.0 and N.vida < N.vida_max and N.robo_espera <= 0.0 and randf() < N.robo_vida:
+		N.robo_espera = Datos.ROBO_VIDA_ESPERA
 		N.vida += 1
 		ef.comic(N.pos + Vector2(0, -30), "+1 VIDA", Color("7dff8a"), 10, 0.7)
 		Audio.sfx("reparar")
@@ -895,6 +1024,14 @@ func bala_enemiga(p: Vector2, a: float, rapidez: float, color: Color, radio := 4
 
 func _actualizar_balas(dt: float) -> void:
 	var lim := media_vista() * 1.4
+	_rehacer_rejilla()
+	# misiles del jefe (los únicos que se pueden derribar): se buscan una vez por cuadro
+	var derribables: Array = []
+	for eb in balas_enemigas:
+		if eb.guiada > 0.0:
+			derribables.append(eb)
+	var cerca: Array = []
+	var golpes: Array = []
 	for b in balas:
 		if b.muerta:
 			continue
@@ -927,13 +1064,17 @@ func _actualizar_balas(dt: float) -> void:
 			b.muerta = true
 			continue
 		# misiles del jefe: se pueden derribar
-		for eb in balas_enemigas:
-			if eb.guiada > 0.0 and not eb.muerta and Geometry2D.segment_intersects_circle(desde, hasta, eb.pos, eb.radio + b.radio) >= 0.0:
+		for eb in derribables:
+			if not eb.muerta and Geometry2D.segment_intersects_circle(desde, hasta, eb.pos, eb.radio + b.radio) >= 0.0:
 				eb.muerta = true
 				ef.explosion(eb.pos, 10, Color("ff8a3d"))
 				Audio.sfx("explosion", -6.0)
-		var golpes := []
-		for e in enemigos:
+		# solo los enemigos de las celdas que cruza este tramo (+ margen de radio) y los jefes
+		var m := Vector2(b.radio + 48.0, b.radio + 48.0)
+		_vecinos(Vector2(minf(desde.x, hasta.x), minf(desde.y, hasta.y)) - m, Vector2(maxf(desde.x, hasta.x), maxf(desde.y, hasta.y)) + m, cerca)
+		cerca.append_array(_jefes_vivos)
+		golpes.clear()
+		for e in cerca:
 			if not golpeable(e) or b.golpeados.has(e):
 				continue
 			var radio: float = (e.radio * 1.15 if e.es_jefe else e.radio) + b.radio
@@ -1011,7 +1152,7 @@ func _actualizar_recogibles(dt: float) -> void:
 				ganar_xp(p.valor)
 				Audio.sfx("xp")
 			else:
-				chatarra += p.valor
+				chatarra += roundi(p.valor * N.chatarra_mult)
 				ef.comic(N.pos + Vector2(0, -24), "+%d" % p.valor, Color("ffd34d"), 8, 0.5)
 				Audio.sfx("chatarra")
 
@@ -1169,7 +1310,7 @@ func _iniciar_jefe() -> void:
 		if p.tipo == "xp":
 			ganar_xp(p.valor)
 		else:
-			chatarra += p.valor
+			chatarra += roundi(p.valor * N.chatarra_mult)
 	recogibles.clear()
 	potenciadores = potenciadores.filter(func(p): return arena.rect.has_point(p.pos))
 	asteroides = asteroides.filter(func(a): return not arena.rect.grow(a.radio * 2).has_point(a.pos))
@@ -1268,12 +1409,29 @@ func limitar_jugador() -> void:
 # =====================================================================
 # Asteroides
 # =====================================================================
+## Rocas 3D de art/entorno (tools/blender/entorno3d.py); si faltan, las de pixel art.
+## Un tercio son "duras" (vetas naranjas): no se rompen, como antes.
+func _cargar_asteroides() -> void:
+	for tipo in [["roca", 6, false], ["hielo", 3, false], ["duro", 3, true]]:
+		for i in tipo[1]:
+			var ruta := "res://art/entorno/asteroide_%s_%d.png" % [tipo[0], i]
+			if ResourceLoader.exists(ruta):
+				var tex := Datos.tex(ruta)
+				var usado := tex.get_image().get_used_rect()
+				_tex_asteroides.append({"tex": tex, "solido": tipo[2], "ancho": float(maxi(usado.size.x, usado.size.y))})
+	if _tex_asteroides.is_empty():
+		for i in 8:
+			var tex := Generador.asteroide(randi_range(8, 15), randi(), i % 4 == 3, i % 3 == 0)
+			_tex_asteroides.append({"tex": tex, "solido": i % 3 == 0, "ancho": float(tex.get_width())})
+
 func _nuevo_asteroide(cerca: bool) -> Tipos.Asteroide:
 	var a := Tipos.Asteroide.new()
-	var i := randi() % _tex_asteroides.size()
-	a.textura = _tex_asteroides[i]
-	a.solido = i % 3 == 0
-	a.radio = a.textura.get_width() * 0.5 * 2.0 * 0.85
+	var d: Dictionary = _tex_asteroides[randi() % _tex_asteroides.size()]
+	a.textura = d.tex
+	a.solido = d.solido
+	# diámetro en pantalla de 40 a 68 (como los de pixel art); el radio de choque sale de lo opaco
+	a.escala = randf_range(40.0, 68.0) / d.ancho
+	a.radio = d.ancho * a.escala * 0.5 * 0.85
 	a.rot = randf() * TAU
 	a.giro = randf_range(-0.3, 0.3)
 	var m := media_vista()
@@ -1304,14 +1462,29 @@ func _actualizar_asteroides(dt: float) -> void:
 # Mejoras, reparación y fin
 # =====================================================================
 func mejoras_elegibles() -> Array:
-	return Datos.MEJORAS.filter(func(m): return int(mejoras_tomadas.get(m.id, 0)) < int(m.max) and (not m.has("cond") or N.cumple_condicion(m.cond)))
+	return Datos.MEJORAS.filter(func(m): return int(mejoras_tomadas.get(m.id, 0)) < int(m.max) and (not m.has("cond") or N.cumple_condicion(m.cond)) and _cumple_req(m))
+
+## Evoluciones: todas las mejoras de "req" al nivel pedido.
+func _cumple_req(m: Dictionary) -> bool:
+	if not m.has("req"):
+		return true
+	for k in m.req:
+		if int(mejoras_tomadas.get(k, 0)) < int(m.req[k]):
+			return false
+	return true
 
 func tirar_opciones(es_jefe: bool) -> Array:
 	var pool := mejoras_elegibles()
 	var pesos: Array = (Datos.PROB_RAREZA_JEFE if es_jefe else Datos.PROB_RAREZA_NORMAL).duplicate()
 	var out := []
+	# una evolución disponible sale siempre (la primera carta)
+	var evos := pool.filter(func(m): return int(m.rar) == 4)
+	for m in evos:
+		pool.erase(m)
+	if not evos.is_empty():
+		out.append(evos.pick_random())
 	while out.size() < 3 and not pool.is_empty():
-		var activos := [0, 1, 2].filter(func(r): return pool.any(func(m): return int(m.rar) == r))
+		var activos := [0, 1, 2, 3].filter(func(r): return pool.any(func(m): return int(m.rar) == r))
 		var total := 0.0
 		for r in activos:
 			total += pesos[r]
@@ -1338,6 +1511,16 @@ func abrir_mejoras(es_jefe: bool) -> void:
 func elegir_mejora(id: String) -> void:
 	mejoras_tomadas[id] = int(mejoras_tomadas.get(id, 0)) + 1
 	N.aplicar_mejora(id)
+	# Núcleo caótico: una común gratis (al azar) con cada mejora elegida
+	if N.caos and id != "caos":
+		var comunes := mejoras_elegibles().filter(func(m): return int(m.rar) == 0 and m.id != "heal")
+		if not comunes.is_empty():
+			var extra: Dictionary = comunes.pick_random()
+			mejoras_tomadas[extra.id] = int(mejoras_tomadas.get(extra.id, 0)) + 1
+			N.aplicar_mejora(extra.id)
+			ef.comic(N.pos + Vector2(0, -46), "CAOS: " + String(extra.n).to_upper(), Color("ff5a5a"), 9, 1.2)
+	if int(Datos.mejora(id).get("rar", 0)) == 4:
+		anuncio("¡EVOLUCIÓN!", String(Datos.mejora(id).n).to_upper(), 3.0)
 	if id == "bomb" and N.bombas == 1:
 		anuncio("¡BOMBA LISTA!", "ARRASTRA EL BOTÓN BOMBA PARA APUNTAR" if Ajustes.es_tactil() else "PULSA E (O CLIC DERECHO) PARA LANZARLA", 3.5)
 	ef.chispas(N.pos, 24, Color("ffe36b"), 150, 0.5)
@@ -1388,6 +1571,7 @@ func _fin_partida() -> void:
 		return
 	_terminar_tutorial()
 	var record := Progreso.registrar(puntaje, tiempo, nivel, jefes_derrotados, N.id)
+	banco_ganado = Progreso.depositar(chatarra, puntaje)
 	cambiar_estado("fin")
 	pantallas.preparar_fin(record)
 	_enviar_a_la_tabla()

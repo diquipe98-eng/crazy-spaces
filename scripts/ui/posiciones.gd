@@ -459,7 +459,7 @@ func _draw() -> void:
 	elif Red.conectado():
 		Texto.dibujar(self, Vector2(x, y), "PILOTO", 6, Neon.GRIS, HORIZONTAL_ALIGNMENT_CENTER)
 		Texto.dibujar(self, Vector2(x, y + 18), Red.nombre, 11, Neon.AMARILLO, HORIZONTAL_ALIGNMENT_CENTER)
-		Neon.sprite(self, "res://art/naves/%s.png" % Progreso.nave_equipada, Vector2(x, y + 52), 34)
+		Neon.sprite(self, Progreso.ruta_nave(), Vector2(x, y + 52), 34)
 		var puesto := 0
 		for f in Red.top:
 			if String(f.jugador) == Red.uid:

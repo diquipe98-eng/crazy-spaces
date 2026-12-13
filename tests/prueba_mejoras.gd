@@ -60,12 +60,18 @@ func _medir(juego, arma: String, nv: int, n: int) -> float:
 	while t < (150.0 if arma == "crit" else 30.0):   # el crítico es aleatorio: más muestra
 		juego._t_oleada = 99.0
 		juego._t_pot = 99.0
+		juego.asteroides.clear()   # que ninguna roca se interponga entre la nave y los blancos
 		juego.N.inv = 1.0
 		juego.N.pos = Vector2.ZERO
 		if arma == "bomb":
 			juego.arrojar_bomba()   # ahora es una habilidad: se lanza en cuanto hay carga
 		juego.actualizar(1.0 / 30.0)
 		t += 1.0 / 30.0
+		# el director de presión mete enemigos que se llevan disparos: fuera (salvo con
+		# Núcleo inestable, que repone blancos al encadenar)
+		if arma != "explode":
+			var propios := blancos.map(func(b): return b[0])
+			juego.enemigos = juego.enemigos.filter(func(e): return e in propios)
 		for b in blancos:
 			b[0].pos = b[1]
 			b[0].empuje = Vector2.ZERO

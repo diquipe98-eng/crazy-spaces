@@ -32,7 +32,9 @@ const VENTANAS := {
 			"tx": "Usa WASD o las flechas para mover tu nave.",
 			"tt": "Arrastra el dedo en la mitad izquierda de la pantalla."},
 		{"n": "DISPARA", "c": VIOLETA, "d": "disparar",
-			"tx": "No hace falta apuntar: tu nave dispara sola al enemigo más cercano."},
+			"tx": "No hace falta apuntar: tu nave dispara sola al enemigo más cercano.",
+			"txm": "Apunta con el ratón y mantén el clic izquierdo (o el stick derecho) para disparar.",
+			"ttm": "Arrastra el dedo en la mitad derecha para apuntar: disparas mientras lo mantienes."},
 		{"n": "ESQUIVA", "c": NARANJA, "d": "dash",
 			"tx": "Pulsa ESPACIO para hacer un dash y atravesar las balas sin daño.",
 			"tt": "Toca DASH para hacer un impulso y atravesar las balas sin daño."},
@@ -279,6 +281,8 @@ func _tarjeta(r: Rect2, num: int, d: Dictionary, alfa: float, n: int) -> void:
 	# texto (abajo) y la ilustración ocupa lo que queda
 	var tam_t := 8 if n <= 3 else 7
 	var texto := String(d.get("tt", d.tx)) if Ajustes.es_tactil() else String(d.tx)
+	if Ajustes.modo_disparo == "manual" and d.has("txm"):
+		texto = String(d.get("ttm", d.txm)) if Ajustes.es_tactil() else String(d.txm)
 	var lineas := _lineas(texto, tam_t, r.size.x - 18)
 	var alto_texto := lineas.size() * tam_t * 1.55 + 12
 	var ilus := Rect2(r.position.x + 6, r.position.y + cab + 6, r.size.x - 12, r.size.y - cab - 12 - alto_texto)
@@ -348,7 +352,7 @@ func _sprite(ruta: String, centro: Vector2, alto: float, alfa: float, rot := 0.0
 	draw_set_transform_matrix(_xf)
 
 func _nave() -> String:
-	return "res://art/naves/%s.png" % Progreso.nave_equipada
+	return Progreso.ruta_nave()
 
 func _tecla(centro: Vector2, s: String, activa: bool, alfa: float, c := CIAN) -> void:
 	var w := maxf(16.0, Texto.ancho(s, 8) + 10.0)
@@ -423,7 +427,7 @@ func _d_disparar(r: Rect2, c: Color, a: float) -> void:
 		_rayo(b - dir * 7.0, b + dir * 3.0, a)
 		if f > 0.9:
 			golpe = true
-	_sprite("res://art/enemigos/grunt_0.png", enemigo, 22, a, PI, Color(1, 1, 1) if not golpe else Color(2, 2, 2))
+	_sprite(Datos.ruta_enemigo("grunt", 0), enemigo, 22, a, PI, Color(1, 1, 1) if not golpe else Color(2, 2, 2))
 	var dir_n := (enemigo - nave).normalized()
 	_sprite(_nave(), nave, 24, a, dir_n.angle() + PI * 0.5)
 	Texto.dibujar(self, Vector2(r.end.x - 6, r.end.y - 5), "AUTO", 6, Color(c, 0.8 * a), HORIZONTAL_ALIGNMENT_RIGHT)
@@ -460,7 +464,7 @@ func _d_xp(r: Rect2, c: Color, a: float) -> void:
 	var nave := Vector2(r.get_center().x, r.end.y - 26)
 	var origen := Vector2(r.get_center().x, r.position.y + 22)
 	if f < 0.2:
-		_sprite("res://art/enemigos/grunt_0.png", origen, 22, a, PI)
+		_sprite(Datos.ruta_enemigo("grunt", 0), origen, 22, a, PI)
 	else:
 		var k := clampf((f - 0.2) / 0.08, 0.0, 1.0)
 		draw_circle(origen, 6 + 12 * k, Color(1, 0.7, 0.3, (1.0 - k) * a))
@@ -595,7 +599,7 @@ func _d_arena(r: Rect2, c: Color, a: float) -> void:
 	if absf(x - (ar.end.x - 12)) < 4.0:
 		for k in 5:
 			draw_line(Vector2(ar.end.x, p.y), Vector2(ar.end.x, p.y) + Vector2.from_angle(PI + (k - 2) * 0.4) * 8.0, Color(c, a), 1.5)
-	_sprite("res://art/jefes/centinela.png", Vector2(ar.get_center().x, ar.position.y + 14), 20, a * 0.9)
+	_sprite(Datos.ruta_jefe(Datos.JEFES[0]), Vector2(ar.get_center().x, ar.position.y + 14), 20, a * 0.9)
 
 func _d_patrones(r: Rect2, c: Color, a: float) -> void:
 	var jefe := Vector2(r.get_center().x, r.position.y + 22)
@@ -605,7 +609,7 @@ func _d_patrones(r: Rect2, c: Color, a: float) -> void:
 		var p := jefe + Vector2.from_angle(ang) * (14.0 + f * r.size.x * 0.55)
 		if r.grow(-2).has_point(p):
 			_bala(p, Color("ff8a3d"), a * (1.0 - f * 0.4), 2.0)
-	_sprite("res://art/jefes/centinela.png", jefe, 24, a)
+	_sprite(Datos.ruta_jefe(Datos.JEFES[0]), jefe, 24, a)
 	Texto.dibujar(self, jefe + Vector2(0, 22), "ANILLO", 6, Color(c, a), HORIZONTAL_ALIGNMENT_CENTER)
 	var nave := Vector2(r.get_center().x + sin(_t * 2.2) * 26.0, r.end.y - 14)
 	_sprite(_nave(), nave, 18, a)
@@ -626,6 +630,6 @@ func _d_fase2(r: Rect2, c: Color, a: float) -> void:
 	var temblor := Vector2(sin(_t * 40.0), cos(_t * 37.0)) * (1.5 if fase2 else 0.0)
 	if fase2:
 		draw_circle(jefe, 22 + sin(_t * 8.0) * 2.0, Color(1, 0.35, 0.2, 0.18 * a))
-	_sprite("res://art/jefes/centinela.png", jefe + temblor, 26, a, 0.0, Color(1.4, 0.8, 0.7) if fase2 else Color.WHITE)
+	_sprite(Datos.ruta_jefe(Datos.JEFES[0]), jefe + temblor, 26, a, 0.0, Color(1.4, 0.8, 0.7) if fase2 else Color.WHITE)
 	if fase2:
 		Texto.dibujar(self, Vector2(r.get_center().x, r.end.y - 8), "¡FASE 2!", 9, Color("ff8a3d", a), HORIZONTAL_ALIGNMENT_CENTER)

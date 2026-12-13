@@ -17,6 +17,10 @@ var vol_efectos := 0.9
 var mostrar_danos := true
 ## Muestra los controles táctiles también en PC (pantallas táctiles de portátil o pruebas).
 var tactil_siempre := false
+## "auto": la nave apunta y dispara sola al enemigo más cercano.
+## "manual": apuntas tú (ratón, stick derecho o joystick derecho en el teléfono) y
+## disparas mientras mantienes; a cambio el cañón hace más daño (Datos.DISPARO_MANUAL_DANO).
+var modo_disparo := "auto"
 ## Intensidad de la sacudida de pantalla (0 = desactivada).
 var sacudida := 1.0
 
@@ -45,6 +49,7 @@ func cargar() -> void:
 	mostrar_danos = c.get_value("pantalla", "danos", mostrar_danos)
 	tactil_siempre = c.get_value("controles", "tactil_siempre", tactil_siempre)
 	sacudida = c.get_value("pantalla", "sacudida", sacudida)
+	modo_disparo = c.get_value("controles", "disparo", modo_disparo)
 
 func guardar() -> void:
 	var c := ConfigFile.new()
@@ -58,6 +63,7 @@ func guardar() -> void:
 	c.set_value("pantalla", "danos", mostrar_danos)
 	c.set_value("controles", "tactil_siempre", tactil_siempre)
 	c.set_value("pantalla", "sacudida", sacudida)
+	c.set_value("controles", "disparo", modo_disparo)
 	c.save(RUTA)
 	cambiados.emit()
 

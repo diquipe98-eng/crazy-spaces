@@ -5,6 +5,7 @@ extends GridContainer
 
 const OPCIONES := [
 	["modo_control", "CONTROL", ["joystick", "arrastre"], {"joystick": "JOYSTICK", "arrastre": "ARRASTRE"}],
+	["modo_disparo", "DISPARO", ["auto", "manual"], {"auto": "AUTOMÁTICO", "manual": "MANUAL +15%"}],
 	["sensibilidad_arrastre", "SENSIBILIDAD", [0.8, 1.0, 1.25, 1.5, 1.8], {}],
 	["tamano_joystick", "TAMAÑO JOYSTICK", [0.8, 1.0, 1.2, 1.4], {}],
 	["opacidad_controles", "OPACIDAD", [0.4, 0.55, 0.7, 0.85, 1.0], {}],

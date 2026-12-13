@@ -182,6 +182,7 @@ func _draw() -> void:
 				["PUNTAJE", "%d" % juego.puntaje], ["TIEMPO", Progreso.formato_tiempo(juego.tiempo)],
 				["NIVEL", "%d" % juego.nivel], ["BAJAS", "%d" % juego.bajas], ["JEFES", "%d" % juego.jefes_derrotados],
 				["MEJOR", "%d" % Progreso.mejor_puntaje],
+				["AL BANCO", "+%d  (TOTAL %d)" % [juego.banco_ganado, Progreso.banco]],
 			]
 			for i in filas.size():
 				var yy := y + 44 + i * 14

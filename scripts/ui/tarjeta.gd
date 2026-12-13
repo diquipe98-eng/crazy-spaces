@@ -23,7 +23,7 @@ func _draw() -> void:
 	draw_rect(r, Color(c.r * 0.12, c.g * 0.12, c.b * 0.2 + 0.04, 0.94 * e))
 	draw_rect(r, Color(c, e), false, 3.0 if foco else 2.0)
 	draw_rect(r.grow(-4), Color(c, 0.3 * e), false, 1.0)
-	if int(mejora.get("rar", 0)) == 2:
+	if int(mejora.get("rar", 0)) >= 2:   # épicas, pactos y evoluciones laten
 		var brillo := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.004)
 		draw_rect(r.grow(2), Color(c, 0.25 * brillo * e), false, 2.0)
 	var cx := size.x * 0.5

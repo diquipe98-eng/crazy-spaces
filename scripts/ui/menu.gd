@@ -1,13 +1,16 @@
 extends Control
-## Menú principal: inicio, hangar (nave girando sobre su plataforma) y ajustes.
+## Menú principal: inicio, hangar (armar la nave por piezas) y ajustes.
 
 var _vista := "inicio"
 var _inicio: Control
 var _hangar: Control
 var _ajustes: Control
-var _indice := 0
+var _indice := 0              ## plantilla mostrada en la fila PLANTILLA
 var _t := 0.0
 var _boton_equipar: Boton
+var _prueba := {}             ## diseño que se está probando en el hangar (ranura -> pieza)
+var _filas_ranura := {}       ## ranura -> Boton del centro de su fila
+var _fila_plantilla: Boton
 var _guia: Tutorial
 var _posiciones: Posiciones
 var _top: PanelTop10          ## top 10 global a la derecha del inicio
@@ -41,12 +44,25 @@ func _ready() -> void:
 
 	_hangar = _vista_nueva()
 	var hv := _columna(_hangar)
-	_espacio(hv, 262)
-	var hf := _fila(hv)
-	_boton(hf, "<", Color("5ad1ff"), 40, 30).pulsado.connect(func(): _cambiar_nave(-1))
-	_boton_equipar = _boton(hf, "EQUIPAR", Color("ffe36b"), 150, 30)
+	hv.offset_left = 330.0      # piezas a la derecha; la nave y sus barras se dibujan a la izquierda
+	hv.offset_right = -14.0
+	hv.add_theme_constant_override("separation", 6)
+	_espacio(hv, 14)
+	for r in Datos.RANURAS:
+		var fr := _fila(hv)
+		_boton(fr, "<", Color("5ad1ff"), 26, 30).pulsado.connect(_cambiar_pieza.bind(r, -1))
+		var b := _boton(fr, Datos.NOMBRE_RANURA[r], Color("5ad1ff"), 176, 30, 7)
+		b.pulsado.connect(_cambiar_pieza.bind(r, 1))
+		_filas_ranura[r] = b
+		_boton(fr, ">", Color("5ad1ff"), 26, 30).pulsado.connect(_cambiar_pieza.bind(r, 1))
+	var fp := _fila(hv)
+	_boton(fp, "<", Color("c58cff"), 26, 30).pulsado.connect(func(): _cambiar_plantilla(-1))
+	_fila_plantilla = _boton(fp, "PLANTILLA", Color("c58cff"), 176, 30, 7)
+	_fila_plantilla.pulsado.connect(func(): _cambiar_plantilla(0))
+	_boton(fp, ">", Color("c58cff"), 26, 30).pulsado.connect(func(): _cambiar_plantilla(1))
+	_espacio(hv, 4)
+	_boton_equipar = _boton(hv, "EQUIPAR", Color("ffe36b"), 200, 32, 9)
 	_boton_equipar.pulsado.connect(_equipar)
-	_boton(hf, ">", Color("5ad1ff"), 40, 30).pulsado.connect(func(): _cambiar_nave(1))
 	_boton(hv, "VOLVER", Color("ff7892"), 120, 26).pulsado.connect(func(): _ir("inicio"))
 
 	_ajustes = _vista_nueva()
@@ -146,6 +162,7 @@ func _ir(v: String) -> void:
 			_posiciones._b_global.grab_focus()
 		return
 	if v == "hangar":
+		_prueba = Progreso.diseno.duplicate()   # lo que se probó sin comprar no se queda
 		_refrescar_hangar()
 	if not Ajustes.es_tactil() and not _bienvenida.abierta():
 		await get_tree().process_frame
@@ -157,29 +174,95 @@ func _jugar() -> void:
 	Audio.sfx("sector")
 	get_tree().change_scene_to_file("res://scenes/juego.tscn")
 
-func _cambiar_nave(d: int) -> void:
-	_indice = posmod(_indice + d, Datos.NAVES.size())
+## Recorre las piezas de una ranura (las 10 plantillas) y la prueba en la nave.
+func _cambiar_pieza(r: String, d: int) -> void:
+	var lista := Datos.piezas_de_ranura(r)
+	var i := lista.find(Datos.pieza(_prueba[r]))
+	_prueba[r] = lista[posmod(i + d, lista.size())].id
+	Audio.sfx("ui_click", -6.0)
 	_refrescar_hangar()
 
+## d = 0: aplica la plantilla mostrada; ±1: pasa a la siguiente y la aplica.
+func _cambiar_plantilla(d: int) -> void:
+	_indice = posmod(_indice + d, Datos.NAVES.size())
+	_prueba = Datos.diseno_de_plantilla(Datos.NAVES[_indice].id)
+	_refrescar_hangar()
+
+## Piezas del diseño probado que aún no tienes.
+func _faltan() -> Array:
+	var out := []
+	for r in Datos.RANURAS:
+		if not Progreso.pieza_disponible(_prueba[r]):
+			out.append(Datos.pieza(_prueba[r]))
+	return out
+
+func _costo(faltan: Array) -> int:
+	var c := 0
+	for p in faltan:
+		c += int(p.precio)
+	return c
+
 func _equipar() -> void:
-	var n: Dictionary = Datos.NAVES[_indice]
-	if Progreso.nave_desbloqueada(n.id):
-		Progreso.nave_equipada = n.id
-		Progreso.guardar()
-		Audio.sfx("mejora")
-		_refrescar_hangar()
+	var faltan := _faltan()
+	if _costo(faltan) > Progreso.banco:
+		return
+	for p in faltan:
+		Progreso.comprar_pieza(p.id)
+	Progreso.equipar_diseno(_prueba)
+	Audio.sfx("mejora")
+	_refrescar_hangar()
 
 func _refrescar_hangar() -> void:
+	if _prueba.is_empty():
+		_prueba = Progreso.diseno.duplicate()
+	for r in Datos.RANURAS:
+		var p := Datos.pieza(_prueba[r])
+		var b: Boton = _filas_ranura[r]
+		b.texto = "%s · %s" % [Datos.NOMBRE_RANURA[r], p.nombre]
+		var mod_txt := _texto_mod(p)
+		if Progreso.pieza_disponible(p.id):
+			b.subtexto = mod_txt
+		else:
+			b.subtexto = "%d CHATARRA · %s" % [p.precio, mod_txt]
+		b.color = Color("5ad1ff") if Progreso.pieza_disponible(p.id) else Color("ffd34d")
+		b.queue_redraw()
 	var n: Dictionary = Datos.NAVES[_indice]
-	var libre := Progreso.nave_desbloqueada(n.id)
-	_boton_equipar.desactivado = not libre or Progreso.nave_equipada == n.id
-	_boton_equipar.texto = "EQUIPADA" if Progreso.nave_equipada == n.id else ("EQUIPAR" if libre else "BLOQUEADA")
+	_fila_plantilla.texto = "PLANTILLA · %s" % n.nombre
+	_fila_plantilla.subtexto = "TUYA (RÉCORD)" if Progreso.nave_desbloqueada(n.id) else "RÉCORD %d O COMPRA" % n.puntaje
+	_fila_plantilla.queue_redraw()
+	var faltan := _faltan()
+	if faltan.is_empty():
+		var igual := true
+		for r in Datos.RANURAS:
+			igual = igual and _prueba[r] == Progreso.diseno.get(r, "")
+		_boton_equipar.texto = "EQUIPADA" if igual else "EQUIPAR"
+		_boton_equipar.subtexto = ""
+		_boton_equipar.desactivado = igual
+	else:
+		var costo := _costo(faltan)
+		_boton_equipar.texto = "COMPRAR Y EQUIPAR"
+		_boton_equipar.subtexto = "%d CHATARRA (%d PIEZA%s)" % [costo, faltan.size(), "S" if faltan.size() > 1 else ""]
+		_boton_equipar.desactivado = costo > Progreso.banco
 	_boton_equipar.queue_redraw()
 
+## "DAÑO x1.18 · CADENCIA x1.05" de una pieza (o "SIN RASGOS").
+func _texto_mod(p: Dictionary) -> String:
+	var nombres := {"dano": "DAÑO", "cadencia": "CADENCIA", "vel": "VELOCIDAD", "vel_bala": "VEL. BALA",
+		"dash": "DASH", "vida": "VIDA", "escudo": "ESCUDO", "crit": "CRÍTICO", "perfora": "PERFORA", "revivir": "RENACE"}
+	var t := []
+	for k in p.mod:
+		var v = p.mod[k]
+		if k == "crit":
+			t.append("+%d%% CRÍTICO" % roundi(v * 100.0))
+		elif k in Datos.RASGOS_MULT:
+			t.append("%s x%.2f" % [nombres[k], v])
+		else:
+			t.append("+%d %s" % [v, nombres[k]])
+	for m in p.inicio:
+		t.append(String(Datos.mejora(m).n).to_upper())
+	return " · ".join(t) if t.size() else "SIN RASGOS"
+
 func _unhandled_input(ev: InputEvent) -> void:
-	if _vista == "hangar":
-		if ev.is_action_pressed("ui_left"): _cambiar_nave(-1)
-		elif ev.is_action_pressed("ui_right"): _cambiar_nave(1)
 	if _guia.abierto() or _vista == "records" or _perfil.visible or _bienvenida.abierta():
 		return
 	if ev.is_action_pressed("ui_cancel") and _vista != "inicio":
@@ -208,28 +291,38 @@ func _draw() -> void:
 				Texto.dibujar(self, Vector2(izq - ancho * 0.5, y), et, 6, Color(0.7, 0.8, 1.0, 0.85))
 				Texto.dibujar(self, Vector2(izq - ancho * 0.5 + Texto.ancho(et, 6), y + 1), Progreso.piloto, 8, Color("ffe36b"))
 		"hangar":
-			var n: Dictionary = Datos.NAVES[_indice]
-			var libre := Progreso.nave_desbloqueada(n.id)
-			Texto.dibujar(self, Vector2(cx, 30), "HANGAR", 14, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+			var info := Datos.combinar(_prueba)
+			Texto.dibujar(self, Vector2(cx, 26), "HANGAR", 14, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+			# banco de chatarra
+			var txt := "%d" % Progreso.banco
+			Texto.dibujar(self, Vector2(t.x - 14, 24), txt, 10, Color("ffd34d"), HORIZONTAL_ALIGNMENT_RIGHT)
+			draw_texture_rect(Datos.tex("res://art/hud/gear.png"), Rect2(t.x - 18 - Texto.ancho(txt, 10) - 15, 12, 14, 14), false)
+			Texto.dibujar(self, Vector2(t.x - 14, 36), "BANCO", 6, Color(0.75, 0.85, 1.0, 0.8), HORIZONTAL_ALIGNMENT_RIGHT)
+			# la nave probada sobre la plataforma
 			var plat := Datos.tex("res://art/menu/plataforma.png")
-			var pw := 160.0
+			var pw := 150.0
 			var ph := pw * plat.get_height() / plat.get_width()
-			var base_y := t.y * 0.5 + 6
-			var sx := cx - 120.0   # la nave a la izquierda, sus estadísticas a la derecha
+			var sx := 165.0
+			var base_y := 120.0
 			draw_texture_rect(plat, Rect2(Vector2(sx - pw * 0.5, base_y - ph * 0.42), Vector2(pw, ph)), false, Color(1, 1, 1, 0.9))
-			var hoja := Datos.tex("res://art/naves/%s_giro.png" % n.id)
-			var cel: Vector2i = Datos.GIRO_TAM[n.id]
-			var cuadro := int(_t * 12.0) % Datos.GIRO_CUADROS
-			var src := Rect2(Vector2((cuadro % Datos.GIRO_COLUMNAS) * cel.x, (cuadro / Datos.GIRO_COLUMNAS) * cel.y), Vector2(cel))
-			var esc := 1.15
-			var dst := Rect2(Vector2(sx, base_y - 40 + sin(_t * 2.0) * 3.0) - Vector2(cel) * esc * 0.5, Vector2(cel) * esc)
-			draw_texture_rect_region(hoja, dst, src, Color.WHITE if libre else Color(0.1, 0.1, 0.18, 0.95))
-			Texto.dibujar(self, Vector2(sx, base_y + 70), n.nombre, 12, n.color if libre else Color(0.6, 0.6, 0.7), HORIZONTAL_ALIGNMENT_CENTER)
-			var info := "%d / %d" % [_indice + 1, Datos.NAVES.size()]
-			if not libre:
-				info = "NECESITAS %d PUNTOS (RÉCORD %d)" % [n.puntaje, Progreso.mejor_puntaje]
-			_estadisticas(n, Vector2(cx + 10, 62), libre)
-			Texto.dibujar(self, Vector2(sx, base_y + 84), info, 6, Color(0.75, 0.85, 1.0, 0.85), HORIZONTAL_ALIGNMENT_CENTER)
+			var plantilla := Datos.plantilla_de(_prueba)
+			var flota := sin(_t * 2.0) * 3.0
+			if plantilla != "":
+				var hoja := Datos.tex("res://art/naves/%s_giro.png" % plantilla)
+				var cel: Vector2i = Datos.GIRO_TAM[plantilla]
+				var cuadro := int(_t * 12.0) % Datos.GIRO_CUADROS
+				var src := Rect2(Vector2((cuadro % Datos.GIRO_COLUMNAS) * cel.x, (cuadro / Datos.GIRO_COLUMNAS) * cel.y), Vector2(cel))
+				var dst := Rect2(Vector2(sx, base_y - 40 + flota) - Vector2(cel) * 0.5, Vector2(cel))
+				draw_texture_rect_region(hoja, dst, src)
+			else:
+				# las mezclas no tienen hoja de giro: se balancean un poco
+				var tex := Datos.tex(Ensamblador.registrar(_prueba))
+				var esc := 1.25
+				draw_set_transform(Vector2(sx, base_y - 40 + flota), sin(_t * 1.3) * 0.12, Vector2(esc, esc))
+				draw_texture(tex, -tex.get_size() * 0.5)
+				draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+			Texto.dibujar(self, Vector2(sx, base_y + 52), info.nombre, 11, info.color, HORIZONTAL_ALIGNMENT_CENTER)
+			_estadisticas(info, Vector2(30, base_y + 66), true)
 		"ajustes":
 			Texto.dibujar(self, Vector2(cx, 30), "AJUSTES", 14, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
 

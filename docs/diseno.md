@@ -70,9 +70,34 @@ Etapa = jefes derrotados. Valores en `Datos.ETAPA_*`, medidos con `tests/prueba_
   "densidad" propia de cada jefe. Balas que hay que esquivar en el duelo (mismo daño del jugador):
   CENTINELA 428 → MECÁNICO 955 → COLMENA 2415 → OVERLORD 4594 → VACÍO ~9500.
   Después del quinto (vuelta Ω) los topes de densidad (x8) y duración (x3) la frenan.
-- **Oleadas:** aparición x1.5 y vida x1.45 por etapa (vida enemiga por minuto x2.7, x6.3, x21, x40).
+- **Oleadas:** las lleva el director de presión (abajo): cada etapa suma +14 enemigos buscados
+  y +15% de vida; el resto de la dureza depende de tu daño, no del reloj.
 - **Razas por etapa:** 1 Saqueador + Tejedora · 2 +Artillero · 3 +Picador · 4 +Coloso.
   Al empezar cada etapa se anuncia "¡NUEVA AMENAZA!" y cada raza estrena uno de sus 5 modelos.
+
+## Director de presión (`juego.gd`, valores `Datos.DIR_*`)
+Antes la vida enemiga crecía solo con el tiempo y la etapa y había un tope fijo de 64 enemigos:
+una build fuerte vaciaba la arena (sin presión) y una débil se ahogaba en esponjas.
+- **Vida según tu poder:** `vida = vida_tipo · (poder / 37)^0.75 · (1 + 0.06·min + 0.15·etapa)`.
+  `poder` es tu `dps_estimado()` suavizado (~15 s de retraso: justo después de mejorar arrasas).
+  Exponente 0.75: duplicar tu daño da enemigos x1.68 más duros, así que mejorar se sigue notando.
+- **Enemigos vivos buscados:** `8 + 6·min + 14·etapa`, hasta el 90% del tope
+  (140 en PC, 100 en web/teléfono). Se reponen cada ~0.3 s en grupos según lo que falte.
+- **Ciclos de tensión (cada 45 s, desde el segundo 40):** la cantidad buscada sube de x0.65 a x1.15
+  durante 33 s; entonces llega la **HORDA** (anillo de 10 + 5·etapa + 2·min naves que entra por todos
+  los lados) y sigue un respiro de 12 s con x0.45.
+- Medido con `tests/prueba_presion.tscn` (bot de 15 min, tabla cada 30 s) y
+  `tests/prueba_rendimiento.tscn` (etapa 4 con todo al máximo: antes ~30 enemigos y la arena vacía,
+  ahora 65+ y ~17 bajas/s).
+
+## Rendimiento
+- Balas del jugador y enemigas, y el humo, se dibujan con texturas ya compuestas (`Generador.proyectil_compuesto`,
+  `bala_enemiga`, `disco`), horneadas al cargar (`Dibujo.precalentar`, que también carga los sprites
+  enemigos y sus siluetas para que no haya tirones en plena horda).
+- Nada fuera de pantalla se dibuja (`Dibujo.vista`) ni crea partículas.
+- Rejilla espacial de enemigos (`_rehacer_rejilla`, celdas de 96): colisiones de balas y separación
+  entre enemigos solo miran a los vecinos.
+- Partículas: se reciclan en anillo al llegar al tope y se crean menos cuando está casi lleno.
 
 ## Bomba (habilidad) y drones
 - La Bomba de fragmentación ya no es automática: E / clic derecho (al cursor) / botón Y del mando,
@@ -149,8 +174,62 @@ flatpak run org.godotengine.Godot --path . res://tests/captura_menu.tscn
 flatpak run org.godotengine.Godot --headless --path . res://tests/prueba_jefes.tscn
 flatpak run org.godotengine.Godot --headless --path . res://tests/prueba_mejoras.tscn
 flatpak run org.godotengine.Godot --headless --path . res://tests/prueba_tutorial.tscn
+flatpak run org.godotengine.Godot --headless --path . res://tests/prueba_presion.tscn --fixed-fps 30
+flatpak run org.godotengine.Godot --path . res://tests/prueba_rendimiento.tscn -- --etapa=3 --segundos=20
 python3 tests/servidor_falso.py 8790 & flatpak run org.godotengine.Godot --headless --path . res://tests/prueba_red.tscn -- --servidor=http://127.0.0.1:8790 --clave=clave-falsa
 ```
 La primera juega una partida automática y comprueba potenciadores (acumulación y
 topes), aparición/fases/derrota del jefe, recompensas, topes de rendimiento y el
 fin de partida. Las otras guardan capturas en `user://capturas/`.
+
+## Hangar por piezas y banco
+- Cada nave es un diseño de 4 piezas (casco, alas, motor, arma); las 10 naves de antes son
+  plantillas: batir su récord regala sus piezas. Las demás se compran con chatarra del banco
+  (al terminar una partida se deposita la chatarra + 1 por cada 200 puntos).
+- Rasgos por ranura en `Datos.RASGOS_RANURA`; precios `PRECIO_PIEZA_*` y `PRECIO_RANURA`.
+- `Ensamblador` compone la textura (`nave://casco,alas,motor,arma`) desde `art/piezas/`.
+
+## Disparo manual
+- Ajustes → DISPARO: AUTOMÁTICO o MANUAL (+15 % de daño). Manual: ratón (clic izq.),
+  stick derecho + gatillo, o joystick derecho en táctil.
+
+## Arte 3D prerenderizado (estilo híbrido: naves y entorno en 3D, interfaz en pixel art)
+> Estado: Diego descartó las naves, enemigos y jefes 3D por código (se ven pobres). El juego
+> usa el pixel art de siempre para ellos; sus renders quedaron en `tools/blender/salida/`.
+> Siguen en uso los asteroides, planetas y el fondo nuevo.
+
+## Jefes procedurales (scripts/juego/jefe_arte.gd)
+- Pixel art pintado por código al cargar (~0,2 s por jefe): luz arriba-izquierda, rampas de
+  5 tonos con cambio de matiz, sombra proyectada entre piezas, juntas, remaches, rejillas,
+  contorno selectivo; se amplía x4 al tamaño del sprite viejo (las bocas de Datos.JEFES valen).
+- Piezas animadas: torretas que apuntan al jugador, alas que baten (reina), aro de púas que
+  gira (vacío), llamas, luces que laten en secuencia, núcleo que pulsa; todo más rápido en fase 2.
+- Fase 2: textura "jefe://<id>/2" con boquetes al rojo y grietas, que echan humo y chispas.
+- Revisar sin jugar: `godot --headless --path . res://tests/volcar_jefes.tscn -- <carpeta>`.
+- `tools/blender/naves3d.py`: naves modulares por código → `art/piezas/<plantilla>_<ranura>.png`
+  (2 px por unidad, lienzo 96 unidades) y con `--enemigos` → `art/enemigos3d/<tipo>_<n>.png`
+  (morro hacia abajo). `--prueba` deja la nave entera en `tools/blender/salida/`.
+- `tools/blender/entorno3d.py`: asteroides (roca, hielo, duro con vetas = no se rompe) y
+  6 planetas de fondo (uno por etapa) → `art/entorno/`.
+- Regenerar: `flatpak run --filesystem=/media/diego/COSAS org.blender.Blender -b --factory-startup -P "<ruta absoluta>/tools/blender/naves3d.py" -- [--enemigos]`
+  (la ruta lleva espacio: entre comillas) y luego `godot --headless --path . --import`.
+- Si falta un PNG 3D el juego usa el pixel art viejo (`Datos.ruta_enemigo`, `_cargar_asteroides`).
+- Fondo (`fondo.gd` + `shaders/nebulosa.gdshader`): nebulosa fBm con paleta por etapa
+  (transición de 3 s), planeta de la etapa, estrellas en 3 capas y polvo. 4 octavas en web/móvil.
+- `tools/blender/jefes3d.py`: los 5 jefes → `art/jefes3d/<id>.png`, con las MISMAS medidas en
+  píxeles que el pixel art, para que las bocas de fuego de `Datos.JEFES` sigan valiendo
+  (`Datos.ruta_jefe`). Si mueves una boca en Datos, mueve la luz/cañón en el script.
+- Probar un jefe con foto: `prueba_rendimiento.tscn -- --etapa=<0..4> --jefe --foto=<ruta.png> --foto_t=8`.
+
+## Mejoras: pactos y evoluciones
+- **Pactos** (rareza 3, roja): gran ventaja con un precio que cambia la partida. Salen poco al
+  subir de nivel (4 %) y bastante tras un jefe (22 %). Uno de cada por partida.
+  Cañón de cristal, Gatillo loco, Blindaje pesado, Contrato de avaricia, Sangre fría,
+  Último aliento (se activa/desactiva solo al quedar con 1 vida) y Núcleo caótico
+  (cada mejora trae una común gratis, +30 % de enemigos).
+- **Evoluciones** (rareza 4, dorada): arma al máximo + su compañera (`req`). Cuando hay una
+  disponible ocupa siempre la primera carta. Láser+crítico, dron+cadencia, orbe+escudo,
+  nova+imán, misil+núcleo inestable, bomba+velocidad. Multiplicadores en `Nave.*_mult`.
+- Robo de vida: +4 % por nivel pero como mucho 1 curación cada `ROBO_VIDA_ESPERA` (3 s).
+- Avaricia y Núcleo caótico tocan al director (`vida_enemigos_mult`, `enemigos_mult`).
+- Prueba: `tests/prueba_pactos.tscn`.

@@ -8,6 +8,64 @@ class_name Dibujo
 const ALTO_NAVE := 46.0
 
 static var _tex_proy := {}
+static var _tex_compuesto := {}
+static var _tex_bala_enemiga := {}
+static var _tex_disco: Texture2D
+## Rectángulo visible (con margen) del cuadro actual: lo que queda fuera no se dibuja.
+static var vista := Rect2()
+
+## Cuerpo del láser/dron ya compuesto en una textura por color (ver Generador).
+static func tex_compuesto(tipo: String, color: Color) -> Texture2D:
+	var k := tipo + color.to_html()
+	if not _tex_compuesto.has(k):
+		var capas: Array
+		if tipo == "dron":
+			capas = [["halo", 0.0, 18.0, 9.0, Color(color, 0.85)], ["nucleo", 0.0, 11.0, 3.0, Color(0.92, 1.0, 0.94)]]
+		else:
+			capas = [["halo", 0.0, 30.0, 14.0, Color(color, 0.95)],
+				["nucleo", 0.0, 20.0, 4.0, color.lerp(Color.WHITE, 0.55)],
+				["nucleo", 2.0, 12.0, 2.5, Color.WHITE],
+				["punto", 8.0, 5.0, 5.0, Color(1, 1, 1, 0.55)]]
+		_tex_compuesto[k] = Generador.proyectil_compuesto(capas)
+	return _tex_compuesto[k]
+
+static func tex_bala_enemiga(color: Color) -> Texture2D:
+	var k := color.to_html()
+	if not _tex_bala_enemiga.has(k):
+		_tex_bala_enemiga[k] = Generador.bala_enemiga(color)
+	return _tex_bala_enemiga[k]
+
+## Hornea de antemano las texturas de balas para que no haya tirones la primera vez
+## que aparece un color en plena partida. Se llama una vez al cargar el juego.
+const COLORES_BALAS_ENEMIGAS := ["9b8aff", "9dff6a", "9ff0ff", "c86bff", "ff627b", "ff6fb0", "ff7892", "ff8a3d", "ff9a3c", "ff9a72", "ffb35c", "ffe066", "ff4d6d"]
+static func precalentar() -> void:
+	tex_compuesto("laser", Color("8ff6ff"))
+	tex_compuesto("dron", Color("7dffa8"))
+	tex_disco()
+	var colores: Array = COLORES_BALAS_ENEMIGAS.map(func(h): return Color(h))
+	for t in Datos.ENEMIGOS:
+		colores.append(Datos.ENEMIGOS[t].color)
+	for jf in Datos.JEFES:
+		colores.append(jf.color)
+		Datos.tex(Datos.ruta_jefe(jf))
+		Datos.silueta(Datos.ruta_jefe(jf))
+	for c in colores:
+		tex_bala_enemiga(c)
+	# sprites de enemigos y sus siluetas de impacto (cargarlas en plena horda da tirones)
+	for t in Datos.ENEMIGOS:
+		for m in 5:
+			var ruta := Datos.ruta_enemigo(t, m)
+			if ResourceLoader.exists(ruta):
+				Datos.tex(ruta)
+				Datos.silueta(ruta)
+
+static func tex_disco() -> Texture2D:
+	if _tex_disco == null:
+		_tex_disco = Generador.disco()
+	return _tex_disco
+
+static func visible(p: Vector2, r := 0.0) -> bool:
+	return p.x + r > vista.position.x and p.x - r < vista.end.x and p.y + r > vista.position.y and p.y - r < vista.end.y
 
 static func tex_proyectil(tipo: String) -> Texture2D:
 	if not _tex_proy.has(tipo):
@@ -21,6 +79,10 @@ static func _proy(ci: CanvasItem, tipo: String, pos: Vector2, ang: float, largo:
 	ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 static func capa(j, nombre: String, ci: CanvasItem) -> void:
+	if nombre == "base":
+		var mv: Vector2 = j.media_vista() + Vector2(60, 60)
+		vista = Rect2(j.camara.get_screen_center_position() - mv, mv * 2.0)
+		j.ef.vista = vista
 	match nombre:
 		"base": _base(j, ci)
 		"brillo": _brillo(j, ci)
@@ -46,7 +108,9 @@ static func _base(j, ci: CanvasItem) -> void:
 	var N: Nave = j.N
 	# asteroides
 	for a in j.asteroides:
-		_sprite(ci, a.textura, a.pos, a.rot, 2.0)
+		if not visible(a.pos, 80.0):
+			continue
+		_sprite(ci, a.textura, a.pos, a.rot, a.escala)
 	# arena del jefe
 	if j.arena:
 		var r: Rect2 = j.arena.rect
@@ -64,6 +128,8 @@ static func _base(j, ci: CanvasItem) -> void:
 	# recogibles: gemas de XP (rombo) y chatarra (engranaje)
 	var engranaje := Datos.tex("res://art/hud/gear.png")
 	for p in j.recogibles:
+		if not visible(p.pos, 12.0):
+			continue
 		var bob := sin(p.t * 5.0) * 1.5
 		if p.tipo == "xp":
 			var tam = 3.5 + min(5.0, p.valor * 0.6)
@@ -86,6 +152,8 @@ static func _base(j, ci: CanvasItem) -> void:
 			continue
 		if e.es_jefe:
 			_jefe(j, ci, e)
+			continue
+		if not visible(e.pos, e.radio * 2.0):
 			continue
 		var rot: float = (N.pos - e.pos).angle() - PI / 2.0
 		if e.dash_t > 0.0:
@@ -151,14 +219,15 @@ static func _base(j, ci: CanvasItem) -> void:
 			ci.draw_circle(p + Vector2(-1.5, -1.5), 2.0, Color("9a8a96"))
 			ci.draw_circle(p + Vector2(3, -4), 1.6, Color("ffb45f") if int(t * 20.0) % 2 == 0 else Color("ff4a3a"))
 	for b in j.balas_enemigas:
-		var r: float = b.radio
-		ci.draw_circle(b.pos, r + 1.2, Color(0.08, 0.02, 0.06, 0.9))
-		ci.draw_circle(b.pos, r, b.color.darkened(0.15))
-		ci.draw_circle(b.pos + Vector2(-0.25, -0.25) * r, r * 0.62, b.color.lightened(0.35))
-		ci.draw_circle(b.pos + Vector2(-0.35, -0.35) * r, r * 0.28, Color(1, 1, 1, 0.95))
+		if not visible(b.pos, 8.0):
+			continue
+		var ext: float = b.radio + 1.2 * b.radio / 4.0
+		ci.draw_texture_rect(tex_bala_enemiga(b.color), Rect2(b.pos - Vector2(ext, ext), Vector2(ext, ext) * 2.0), false)
 
 static func _jefe(j, ci: CanvasItem, e: Tipos.Jefe) -> void:
-	var tex := Datos.tex(e.textura)
+	# fase 2: versión con el blindaje reventado (si el jefe es procedural)
+	var ruta: String = e.textura + ("/2" if e.fase_jefe == 2 and e.textura.begins_with("jefe://") else "")
+	var tex := Datos.tex(ruta)
 	var t: float = j.reloj
 	var bob := sin(e.t * 1.8) * 3.0
 	var pos := e.pos + Vector2(0, bob)
@@ -169,12 +238,14 @@ static func _jefe(j, ci: CanvasItem, e: Tipos.Jefe) -> void:
 		var u = 1.0 - e.carga_t / max(0.01, e.carga_total)
 		pos += Vector2(randf_range(-1, 1), randf_range(-1, 1)) * (1.0 + u * 2.5)
 	tinte.a = e.visibilidad
+	JefeArte.dibujar(ci, j, e, pos, tinte, true)
 	if e.visibilidad < 1.0:
 		# se deforma al desvanecerse
 		var es := e.escala * (1.0 + (1.0 - e.visibilidad) * 0.25)
 		_sprite(ci, tex, pos, e.inclinacion, es, tinte)
 	else:
 		_sprite(ci, tex, pos, e.inclinacion, e.escala, tinte)
+	JefeArte.dibujar(ci, j, e, pos, tinte, false)
 	var blanco := 0.0
 	if e.destello > 0.0:
 		blanco = 0.22 * e.destello / 0.05
@@ -182,7 +253,7 @@ static func _jefe(j, ci: CanvasItem, e: Tipos.Jefe) -> void:
 		var u = 1.0 - e.carga_t / max(0.01, e.carga_total)
 		blanco = max(blanco, (0.15 + 0.25 * u) * (0.6 + 0.4 * sin(t * 30.0)))
 	if blanco > 0.0:
-		_sprite(ci, Datos.silueta(e.textura), pos, e.inclinacion, e.escala, Color(1, 0.92, 0.9, blanco))
+		_sprite(ci, Datos.silueta(ruta), pos, e.inclinacion, e.escala, Color(1, 0.92, 0.9, blanco))
 
 # =====================================================================
 static func _brillo(j, ci: CanvasItem) -> void:
@@ -190,7 +261,7 @@ static func _brillo(j, ci: CanvasItem) -> void:
 	var N: Nave = j.N
 	# halos del botín
 	for p in j.recogibles:
-		if p.tipo == "xp":
+		if p.tipo == "xp" and visible(p.pos, 9.0):
 			_halo(ci, p.pos, 9.0, Color(0.2, 0.8, 1.0, 0.35))
 	for p in j.potenciadores:
 		var col: Color = Datos.POTENCIADORES[p.tipo].color
@@ -212,7 +283,7 @@ static func _brillo(j, ci: CanvasItem) -> void:
 		var atras := Vector2.from_angle(N.apunte + PI)
 		var fuerza := 1.3 if N.impulso_t > 0.0 else 1.0
 		_halo(ci, N.pos + atras * 15.0, 9.0 * fuerza + sin(t * 40.0) * 1.0, Color(1.0, 0.7, 0.35, 0.75))
-		_halo(ci, N.pos, 26.0, Color(Datos.nave(N.id).color, 0.16))
+		_halo(ci, N.pos, 26.0, Color(N.color, 0.16))
 		_escudo_plasma(j, ci)
 		if N.sobrecarga_t > 0.0:
 			_halo(ci, N.pos + Vector2.from_angle(N.apunte) * 16.0, 10.0, Color(1, 0.9, 0.4, 0.4 + 0.2 * sin(t * 20.0)))
@@ -221,6 +292,14 @@ static func _brillo(j, ci: CanvasItem) -> void:
 			for k in 12:
 				var a := t * 1.5 + k * TAU / 12.0
 				ci.draw_arc(N.pos, r, a, a + 0.22, 6, Color(0.45, 0.92, 1.0, 0.55), 1.6, true)
+		if j.manual():
+			# retícula de disparo manual: marca hacia dónde sale el cañón
+			var rp: Vector2 = N.pos + Vector2.from_angle(N.apunte) * 64.0
+			var ca := Color(1.0, 0.7, 0.35, 0.75 if N.manual_fuego else 0.4)
+			ci.draw_arc(rp, 6.0, 0, TAU, 16, ca, 1.2, true)
+			for k in 4:
+				var d := Vector2.from_angle(k * PI / 2.0 + PI / 4.0)
+				ci.draw_line(rp + d * 8.0, rp + d * 11.0, ca, 1.2)
 		if N.destello_canon() > 0.0:
 			_halo(ci, N.pos + Vector2.from_angle(N.apunte) * 16.0, 11.0, Color(0.6, 0.95, 1.0, 0.8))
 		for i in N.drones:
@@ -228,6 +307,8 @@ static func _brillo(j, ci: CanvasItem) -> void:
 		_orbes(j, ci)
 	# proyectiles del jugador: estela + halo + núcleo blanco + punta brillante
 	for b in j.balas:
+		if not visible(b.pos, 40.0):
+			continue
 		var ang: float = b.vel.angle()
 		var dir := Vector2.from_angle(ang)
 		match b.tipo:
@@ -243,18 +324,20 @@ static func _brillo(j, ci: CanvasItem) -> void:
 				ci.draw_arc(b.destino, b.area * (0.3 + 0.7 * u), 0, TAU, 32, Color(1, 0.55, 0.3, 0.25 + 0.35 * u), 1.5, true)
 			"dron":
 				_proy(ci, "estela", b.pos - dir * 9.0, ang, 18.0, 5.0, Color(b.color, 0.55))
-				_proy(ci, "halo", b.pos, ang, 18.0, 9.0, Color(b.color, 0.85))
-				_proy(ci, "nucleo", b.pos, ang, 11.0, 3.0, Color(0.92, 1.0, 0.94))
+				ci.draw_set_transform(b.pos, ang, Vector2.ONE)
+				ci.draw_texture_rect(tex_compuesto("dron", b.color), Rect2(-16, -8, 32, 16), false)
+				ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 			_:
 				var grande := 1.35 if b.critico else 1.0
 				var recorrido: float = minf(b.pos.distance_to(b.origen), 46.0 * grande)
 				_proy(ci, "estela", b.pos - dir * recorrido * 0.5, ang, recorrido, 9.0 * grande, Color(b.color, 0.5))
-				_proy(ci, "halo", b.pos, ang, 30.0 * grande, 14.0 * grande, Color(b.color, 0.95))
-				_proy(ci, "nucleo", b.pos, ang, 20.0 * grande, 4.0 * grande, b.color.lerp(Color.WHITE, 0.55))
-				_proy(ci, "nucleo", b.pos + dir * 2.0, ang, 12.0 * grande, 2.5 * grande, Color.WHITE)
-				_halo(ci, b.pos + dir * 8.0 * grande, 5.0 * grande, Color(1, 1, 1, 0.55 + 0.25 * sin(t * 60.0 + b.origen.x)))
+				ci.draw_set_transform(b.pos, ang, Vector2(grande, grande))
+				ci.draw_texture_rect(tex_compuesto("laser", b.color), Rect2(-16, -8, 32, 16), false)
+				ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	# proyectiles enemigos: solo el resplandor (el cuerpo se dibuja en la capa base)
 	for b in j.balas_enemigas:
+		if not visible(b.pos, 16.0):
+			continue
 		_halo(ci, b.pos, b.radio * 3.2, Color(b.color, 0.5))
 		if b.guiada > 0.0:
 			var d: Vector2 = b.vel.normalized()

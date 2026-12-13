@@ -77,6 +77,7 @@ func _ready() -> void:
 	# ---------------------------------------------------------------- oleadas por etapa
 	print("\nETAPA  RAZAS                          NAVES/MIN  VIDA/MIN   PRESIÓN")
 	var base := 0.0
+	var anterior := 0.0
 	for et in 5:
 		juego.nueva_partida()
 		juego.estado = "jugando"
@@ -100,7 +101,15 @@ func _ready() -> void:
 		if et == 0:
 			base = presion
 		print("%-6d %-30s %9d %9.0f   x%.1f" % [et + 1, ", ".join(razas.keys()), juego.enemigos_generados, juego.vida_generada, presion / maxf(1.0, base)])
-		if et > 0 and presion < base * pow(2.0, et) * 0.9:
-			print("  ✗ las oleadas de la etapa %d no duplican a la anterior" % (et + 1)); fallos += 1
+		# con el director de presión la vida depende del daño del jugador; aquí el daño es
+		# fijo, así que solo se exige que cada etapa apriete claramente más que la anterior
+		# la medida de arriba es ruidosa (qué razas salen); la comprobación usa el director:
+		# vida por enemigo x enemigos buscados, con el mismo tiempo y el mismo daño
+		juego.tiempo = 60.0
+		juego._ciclo = 0.0
+		var teorica: float = juego._mult_vida() * juego.objetivo_vivos()
+		if et > 0 and teorica < anterior * 1.25:
+			print("  ✗ la etapa %d no aprieta más que la anterior (x%.2f)" % [et + 1, teorica / maxf(0.001, anterior)]); fallos += 1
+		anterior = teorica
 	print("RESULTADO: ", "OK" if fallos == 0 else "%d FALLOS" % fallos)
 	get_tree().quit(0 if fallos == 0 else 1)
