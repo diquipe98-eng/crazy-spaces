@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crazy Space's (Crazy Spaces) · Juego de naves roguelike gratis online</title>
+<meta name="description" content="Crazy Space's (Crazy Spaces) es un juego de naves roguelike en pixel art, gratis y sin descargar. Sobrevive a oleadas, arma tu nave por piezas, elige mejoras y pactos, y derrota a 5 jefes. Juega en PC o en el móvil.">
+<link rel="canonical" href="https://diquipe98-eng.github.io/crazy-spaces/">
+<link rel="icon" type="image/png" href="img/icono.png">
+<link rel="apple-touch-icon" href="img/icono.png">
+<meta name="theme-color" content="#070814">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Crazy Space's">
+<meta property="og:title" content="Crazy Space's · Juego de naves roguelike gratis">
+<meta property="og:description" content="Sobrevive, arma tu nave y derrota a 5 jefes. Gratis en el navegador, en PC y móvil.">
+<meta property="og:url" content="https://diquipe98-eng.github.io/crazy-spaces/">
+<meta property="og:image" content="https://diquipe98-eng.github.io/crazy-spaces/img/compartir.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Crazy Space's · Juego de naves roguelike gratis">
+<meta name="twitter:image" content="https://diquipe98-eng.github.io/crazy-spaces/img/compartir.jpg">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "VideoGame",
+  "name": "Crazy Space's",
+  "alternateName": ["Crazy Spaces", "Crazy Space", "CrazySpaces"],
+  "url": "https://diquipe98-eng.github.io/crazy-spaces/",
+  "image": "https://diquipe98-eng.github.io/crazy-spaces/img/compartir.jpg",
+  "description": "Juego de naves roguelike en pixel art: sobrevive a oleadas, arma tu nave por piezas, elige mejoras y derrota a 5 jefes.",
+  "genre": ["Roguelike", "Shoot 'em up", "Arcade", "Bullet hell"],
+  "gamePlatform": ["Navegador web", "PC", "Android", "iOS"],
+  "applicationCategory": "Game",
+  "operatingSystem": "Web",
+  "inLanguage": "es",
+  "playMode": "SinglePlayer",
+  "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
+  "sameAs": ["https://diquiller.itch.io/crazy-spaces", "https://github.com/diquipe98-eng/crazy-spaces"]
+}
+</script>
+<script>
+  // Los enlaces de confirmación de cuenta vuelven aquí con el código en el "#": pásalo al juego.
+  if (/access_token|type=recovery|error_description/.test(location.hash)) {
+    location.replace("jugar/" + location.hash);
+  }
+</script>
+<style>
+  @font-face { font-family: "CrazyPixel"; src: url("fuente/CrazyPixel-Regular.ttf") format("truetype"); font-display: swap; }
+  :root { --fondo: #070814; --tinta: #e6ecff; --suave: #9fb0d8; --cian: #5ad1ff; --oro: #ffd34d; --rosa: #ff7aa8; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--fondo); color: var(--tinta); }
+  body {
+    font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background:
+      radial-gradient(ellipse 70% 50% at 20% 10%, rgba(107, 63, 160, .35), transparent 70%),
+      radial-gradient(ellipse 60% 45% at 85% 30%, rgba(47, 111, 176, .3), transparent 70%),
+      var(--fondo);
+  }
+  .pixel { font-family: "CrazyPixel", monospace; letter-spacing: .04em; }
+  main { max-width: 1040px; margin: 0 auto; padding: 32px 20px 64px; }
+  header { text-align: center; }
+  header img { width: min(560px, 92%); height: auto; image-rendering: auto; }
+  h1 { font-size: clamp(26px, 5vw, 40px); margin: 8px 0 0; color: var(--oro); }
+  .alias { color: var(--suave); margin: 4px 0 20px; }
+  .jugar {
+    display: inline-block; padding: 16px 48px; font-size: 26px; color: #1a1205; text-decoration: none;
+    background: var(--oro); border: 3px solid #fff3c4; box-shadow: 0 6px 0 #a8801a, 0 0 32px rgba(255, 211, 77, .45);
+  }
+  .jugar:hover, .jugar:focus-visible { transform: translateY(2px); box-shadow: 0 4px 0 #a8801a, 0 0 40px rgba(255, 211, 77, .65); outline: none; }
+  .nota { color: var(--suave); font-size: 14px; margin-top: 12px; }
+  h2 { color: var(--cian); font-size: 22px; margin: 44px 0 12px; }
+  ul { padding-left: 22px; }
+  li { margin: 6px 0; }
+  .galeria { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+  .galeria img { width: 100%; height: auto; border: 2px solid #1f2a4d; display: block; }
+  .controles { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+  .caja { background: rgba(14, 18, 40, .8); border: 2px solid #23305c; padding: 14px 18px; }
+  .caja h3 { margin: 0 0 6px; font-size: 16px; color: var(--rosa); }
+  a { color: var(--cian); }
+  footer { margin-top: 56px; color: var(--suave); font-size: 14px; text-align: center; }
+  .en { color: var(--suave); font-size: 15px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="img/logo.png" width="720" height="450" alt="Logo de Crazy Space's">
+    <h1 class="pixel">Crazy Space's</h1>
+    <p class="alias">También conocido como <strong>Crazy Spaces</strong> · juego de naves roguelike gratis</p>
+    <a class="jugar pixel" href="jugar/">JUGAR GRATIS</a>
+    <p class="nota">Se juega en el navegador, sin descargar nada. En el móvil, ponlo en horizontal.</p>
+  </header>
+
+  <h2 class="pixel">¿De qué trata?</h2>
+  <p><strong>Crazy Space's</strong> es un juego de naves en pixel art con alma de roguelike: cada partida es distinta.
+  Sobrevive a oleadas de enemigos cada vez más agresivas, sube de nivel, elige mejoras que cambian tu forma de
+  jugar y enfréntate a cinco jefes. Cada jefe que derrotas abre una etapa nueva, más dura y con una raza
+  enemiga distinta.</p>
+
+  <h2 class="pixel">Qué tiene</h2>
+  <ul>
+    <li><strong>Hangar por piezas:</strong> combina casco, alas, motor y arma de 10 naves y compra piezas con la chatarra que guardas.</li>
+    <li><strong>Mejoras, pactos y evoluciones:</strong> los pactos dan muchísimo poder a cambio de un precio; las evoluciones transforman tus armas.</li>
+    <li><strong>5 jefes animados</strong> con torretas que te apuntan, fases y ataques que avisan antes de golpear.</li>
+    <li><strong>Disparo automático o manual</strong> (el manual hace más daño).</li>
+    <li><strong>Top 10 global</strong> y marcadores con todos los pilotos.</li>
+    <li>Funciona en <strong>PC y móvil</strong>, con teclado, mando o pantalla táctil.</li>
+  </ul>
+
+  <h2 class="pixel">Capturas</h2>
+  <div class="galeria">
+    <img src="img/c1.jpg" width="1280" height="720" loading="lazy" alt="Crazy Space's: oleada de enemigos con todas las armas">
+    <img src="img/c2.jpg" width="1280" height="720" loading="lazy" alt="Crazy Space's: combate contra la Reina Colmena">
+    <img src="img/c3.jpg" width="1280" height="720" loading="lazy" alt="Crazy Space's: combate contra el Núcleo del Vacío">
+    <img src="img/c4.jpg" width="1280" height="720" loading="lazy" alt="Crazy Space's: hangar para armar la nave por piezas">
+  </div>
+
+  <h2 class="pixel">Controles</h2>
+  <div class="controles">
+    <div class="caja"><h3>PC</h3>WASD o flechas para moverte · Espacio: dash · E o clic derecho: bomba · R: reparar · Esc: pausa. Con disparo manual, apunta con el ratón.</div>
+    <div class="caja"><h3>Móvil</h3>Joystick a la izquierda, botones DASH y BOMBA a la derecha. Con disparo manual, el lado derecho es para apuntar.</div>
+    <div class="caja"><h3>Mando</h3>Stick izquierdo para moverte; el derecho apunta en disparo manual. Funciona también en los menús.</div>
+  </div>
+
+  <h2 class="pixel">English</h2>
+  <p class="en"><strong>Crazy Space's (Crazy Spaces)</strong> is a free pixel art roguelike space shooter you can play in your browser.
+  Survive waves, build your ship from parts, pick upgrades, pacts and evolutions, and defeat 5 bosses.
+  Works on PC and mobile. <a href="jugar/">Play now</a>.</p>
+
+  <footer>
+    <p>También en <a href="https://diquiller.itch.io/crazy-spaces">itch.io</a> · Código en <a href="https://github.com/diquipe98-eng/crazy-spaces">GitHub</a></p>
+    <p>© Crazy Space's. Música y efectos CC0 · fuente CrazyPixel (OFL).</p>
+  </footer>
+</main>
+</body>
+</html>

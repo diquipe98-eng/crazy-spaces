@@ -39,9 +39,13 @@ jobs:
       - name: Importar y exportar
         run: |
           ./godot --headless --import || true
-          mkdir -p build/web
-          ./godot --headless --export-release "Web" build/web/index.html
-          test -f build/web/index.pck
+          # el juego va en /jugar/; la raíz es la página de presentación (pagina/), que es la
+          # que indexa Google (texto, capturas, datos estructurados, sitemap)
+          mkdir -p build/web/jugar
+          ./godot --headless --export-release "Web" build/web/jugar/index.html
+          test -f build/web/jugar/index.pck
+          cp -r pagina/. build/web/
+          rm -f build/web/.gdignore
 
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
