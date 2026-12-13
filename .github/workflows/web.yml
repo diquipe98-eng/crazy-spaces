@@ -4,6 +4,8 @@ name: Publicar web
 on:
   push:
     branches: [main]
+    paths-ignore:   # cambios que no tocan el juego no vuelven a publicar la web
+      - ".github/workflows/supabase_activo.yml"
   workflow_dispatch:
 
 permissions:
