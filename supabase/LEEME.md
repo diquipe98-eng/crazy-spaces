@@ -16,6 +16,19 @@
 
 Sin esos dos valores el juego funciona igual, solo con récords locales.
 
+## Guardado en la nube (progreso del hangar)
+Si el proyecto ya existía antes de esta función, pega `supabase/migrations/20261213000000_progreso_nube.sql`
+en **SQL Editor → Run** (una vez; se puede repetir sin problema). Un proyecto nuevo ya lo trae en `esquema.sql`.
+
+Con sesión iniciada, el juego sube chatarra, piezas, nave armada, récords y tutorial visto a la
+tabla `progresos` y los baja al entrar desde otro dispositivo (web, itch.io, móvil). Reglas al combinar:
+piezas, tutorial y récords se suman; chatarra y nave armada, la copia más reciente; lo jugado como
+invitado se suma a la cuenta una sola vez; el progreso de otra cuenta del mismo dispositivo no se mezcla.
+Sin la tabla, el juego sigue funcionando y no sube nada.
+
+**Plan gratis:** Supabase pausa el proyecto tras ~1 semana sin actividad y la tabla deja de
+responder ("SIN CONEXIÓN"). Se reactiva en el panel de Supabase → el proyecto → **Restore project**.
+
 ## Qué guarda
 - `perfiles`: nombre, nave favorita, fecha de alta.
 - `partidas`: puntaje, tiempo, nivel, jefes y nave de cada partida enviada.

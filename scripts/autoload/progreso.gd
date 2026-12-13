@@ -13,6 +13,8 @@ var piloto := ""                ## nombre elegido en la bienvenida ("" = primera
 var banco := 0                  ## chatarra guardada entre partidas (se gasta en piezas)
 var piezas: Dictionary = {}     ## piezas compradas (id -> true)
 var diseno: Dictionary = {}     ## nave armada: ranura -> id de pieza
+var actualizado := 0.0          ## hora (unix) del último cambio: decide qué copia es más nueva
+var cuenta := ""                ## id de la cuenta con la que se combinó este progreso ("" = invitado)
 
 func _ready() -> void:
 	var c := ConfigFile.new()
@@ -26,6 +28,11 @@ func _ready() -> void:
 		banco = c.get_value("hangar", "banco", 0)
 		piezas = c.get_value("hangar", "piezas", {})
 		diseno = c.get_value("hangar", "diseno", {})
+		actualizado = c.get_value("nube", "actualizado", 0.0)
+		cuenta = c.get_value("nube", "cuenta", "")
+	_validar_hangar()
+
+func _validar_hangar() -> void:
 	if not nave_desbloqueada(nave_equipada):
 		nave_equipada = "drift"
 	if diseno.is_empty():
@@ -55,7 +62,72 @@ func guardar() -> void:
 	c.set_value("hangar", "diseno", diseno)
 	c.set_value("tutorial", "visto", tutorial)
 	c.set_value("perfil", "nombre", piloto)
+	actualizado = Time.get_unix_time_from_system()
+	c.set_value("nube", "actualizado", actualizado)
+	c.set_value("nube", "cuenta", cuenta)
 	c.save(RUTA)
+	Red.progreso_cambiado()   # con sesión, se sube a la nube (agrupando cambios seguidos)
+
+# ---------------------------------------------------------------- nube
+## Lo que se guarda en la nube (Red.subir_progreso).
+func datos_nube() -> Dictionary:
+	return {"v": 1, "actualizado": actualizado, "banco": banco, "piezas": piezas.keys(),
+		"diseno": diseno, "nave": nave_equipada, "mejor_puntaje": mejor_puntaje,
+		"mejor_tiempo": mejor_tiempo, "registros": registros, "tutorial": tutorial.keys()}
+
+## Junta el progreso de la nube con el de este dispositivo al entrar con la cuenta `id`.
+## Piezas, tutorial y récords se suman (nunca se pierde nada). Chatarra y nave armada:
+## la copia más reciente; el progreso de invitado se suma a la cuenta una sola vez.
+## Si el progreso local era de otra cuenta, no se mezcla: se usa el de la nube.
+func combinar(remoto: Dictionary, id: String) -> void:
+	var otra_cuenta := cuenta != "" and cuenta != id
+	if otra_cuenta:
+		_vaciar()
+	var invitado := cuenta == "" and not otra_cuenta
+	if not remoto.is_empty():
+		var mas_nuevo := float(remoto.get("actualizado", 0.0)) > actualizado
+		if invitado:
+			banco += int(remoto.get("banco", 0))
+		elif mas_nuevo:
+			banco = int(remoto.get("banco", 0))
+		if mas_nuevo or invitado and piezas.is_empty():
+			var d = remoto.get("diseno", {})
+			if typeof(d) == TYPE_DICTIONARY and not d.is_empty():
+				diseno = d
+			nave_equipada = String(remoto.get("nave", nave_equipada))
+		for k in remoto.get("piezas", []):
+			piezas[String(k)] = true
+		for k in remoto.get("tutorial", []):
+			tutorial[String(k)] = true
+		mejor_puntaje = maxi(mejor_puntaje, int(remoto.get("mejor_puntaje", 0)))
+		mejor_tiempo = maxf(mejor_tiempo, float(remoto.get("mejor_tiempo", 0.0)))
+		var todos := registros.duplicate()
+		for r in remoto.get("registros", []):
+			if typeof(r) == TYPE_DICTIONARY and not todos.any(func(x): return int(x.puntaje) == int(r.get("puntaje", -1)) and absf(float(x.tiempo) - float(r.get("tiempo", 0.0))) < 0.5):
+				var copia: Dictionary = r.duplicate()
+				copia["subido"] = true   # lo que viene de la nube ya pasó por esa cuenta
+				todos.append(copia)
+		todos.sort_custom(func(a, b): return int(a.puntaje) > int(b.puntaje))
+		registros = todos.slice(0, 5)
+	cuenta = id
+	_validar_hangar()
+	guardar()
+
+## Progreso en blanco (para no mezclar el de otra cuenta). Se quedan el tutorial visto y
+## las partidas jugadas sin sesión que aún no se subieron: son de quien está entrando ahora.
+func _vaciar() -> void:
+	banco = 0
+	piezas = {}
+	registros = registros.filter(func(r): return not r.get("subido", false))
+	mejor_puntaje = 0
+	mejor_tiempo = 0.0
+	for r in registros:
+		mejor_puntaje = maxi(mejor_puntaje, int(r.puntaje))
+		mejor_tiempo = maxf(mejor_tiempo, float(r.tiempo))
+	nave_equipada = "drift"
+	diseno = {}
+	actualizado = 0.0   # copia vacía: la de la nube manda
+	cuenta = ""
 
 func tutorial_visto(id: String) -> bool:
 	return tutorial.has(id)

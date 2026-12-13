@@ -78,7 +78,9 @@ func _draw() -> void:
 		else:
 			Texto.parrafo(self, medio - Vector2(0, 8), "AÚN NO HAY PILOTOS. ¡SÉ EL PRIMERO!" if Red.configurado() else "JUEGA UNA PARTIDA PARA ESTRENAR LA TABLA", 7, Neon.GRIS, size.x - 24)
 	# pie: tu piloto
-	var pie := "CREA TU PILOTO EN MARCADORES" if Red.configurado() and not Red.conectado() else ""
+	var pie := "Y GUARDA TU PROGRESO EN LA NUBE" if Red.configurado() and not Red.conectado() else ""
+	if pie != "":
+		Texto.dibujar(self, Vector2(cx, size.y - 18), "CREA TU PILOTO EN MARCADORES", 6, Neon.CIAN, HORIZONTAL_ALIGNMENT_CENTER)
 	if Red.conectado():
 		pie = "PILOTO: " + Red.nombre
 		for f in Red.top:

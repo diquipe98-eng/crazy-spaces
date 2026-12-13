@@ -113,6 +113,11 @@ func _ready() -> void:
 		if Red.conectado() and _bienvenida.abierta():
 			_bienvenida.visible = false
 			_ir(_vista))
+	# llegó el progreso de la nube: banco, piezas y nave pueden haber cambiado
+	Red.progreso_sincronizado.connect(func():
+		if _vista == "hangar":
+			_refrescar_hangar()
+		queue_redraw())
 
 func _vista_nueva() -> Control:
 	var c := Control.new()
@@ -290,6 +295,10 @@ func _draw() -> void:
 				var ancho := Texto.ancho(et, 6) + Texto.ancho(Progreso.piloto, 8)
 				Texto.dibujar(self, Vector2(izq - ancho * 0.5, y), et, 6, Color(0.7, 0.8, 1.0, 0.85))
 				Texto.dibujar(self, Vector2(izq - ancho * 0.5 + Texto.ancho(et, 6), y + 1), Progreso.piloto, 8, Color("ffe36b"))
+				if Red.configurado():
+					var nube := "PROGRESO GUARDADO EN LA NUBE" if Red.conectado() else "SIN CUENTA: PROGRESO SOLO EN ESTE EQUIPO"
+					var col := Color(0.45, 0.95, 0.75, 0.8) if Red.conectado() else Color(1.0, 0.65, 0.5, 0.75)
+					Texto.dibujar(self, Vector2(izq, y - 9), nube, 5, col, HORIZONTAL_ALIGNMENT_CENTER)
 		"hangar":
 			var info := Datos.combinar(_prueba)
 			Texto.dibujar(self, Vector2(cx, 26), "HANGAR", 14, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)

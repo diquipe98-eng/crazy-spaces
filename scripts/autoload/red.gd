@@ -7,6 +7,7 @@ extends Node
 signal sesion_cambiada
 signal top_actualizado
 signal pide_clave_nueva        ## abrió el enlace de "olvidé mi contraseña"
+signal progreso_sincronizado   ## se combinó el progreso de la nube (chatarra, piezas, nave)
 
 ## Adonde vuelven los enlaces de los correos (confirmar cuenta / cambiar contraseña).
 const URL_JUEGO := "https://diquipe98-eng.github.io/crazy-spaces/"
@@ -26,6 +27,8 @@ var top_hora := 0.0
 var ultimo_puesto := 0         ## puesto global tras la última partida enviada
 var pendientes: Array = []     ## partidas que no se pudieron enviar
 var recuperando := false       ## entró con el enlace de recuperar: falta poner clave nueva
+var nube_lista := false        ## ya se combinó el progreso de la nube en esta sesión: se puede subir
+var _subida_en_espera := false
 
 func _ready() -> void:
 	url = Datos.SUPABASE_URL.trim_suffix("/")
@@ -40,6 +43,7 @@ func _ready() -> void:
 		_enviar_pendientes.call_deferred()
 	if conectado():
 		sincronizar_locales.call_deferred()
+		sincronizar_progreso.call_deferred()
 	if OS.has_feature("web"):
 		_leer_enlace_correo.call_deferred()
 
@@ -84,6 +88,7 @@ func registrar(correo: String, n: String, clave_jugador: String) -> Dictionary:
 	if typeof(r.datos) != TYPE_DICTIONARY or not r.datos.has("access_token"):
 		return {"ok": true, "datos": {"confirmar": true, "nombre": nom}}
 	_guardar_sesion(r.datos, nom)
+	await sincronizar_progreso()
 	await sincronizar_locales()
 	return {"ok": true, "datos": {"confirmar": false, "nombre": nom}}
 
@@ -99,6 +104,7 @@ func entrar(correo: String, clave_jugador: String) -> Dictionary:
 		return r
 	var meta: Dictionary = r.datos.get("user", {}).get("user_metadata", {})
 	_guardar_sesion(r.datos, String(meta.get("nombre", "")))
+	await sincronizar_progreso()
 	await sincronizar_locales()
 	return {"ok": true, "datos": nombre}
 
@@ -147,6 +153,7 @@ func aplicar_enlace(p: Dictionary) -> void:
 		return
 	var d := {"access_token": token, "refresh_token": refresco, "expires_in": float(p.get("expires_in", 3600)), "user": u.datos}
 	_guardar_sesion(d, String(u.datos.get("user_metadata", {}).get("nombre", "")))
+	await sincronizar_progreso()
 	sincronizar_locales()
 	if String(p.get("type", "")) == "recovery":
 		recuperando = true
@@ -156,6 +163,7 @@ func salir() -> void:
 	if conectado() and configurado():
 		_peticion(HTTPClient.METHOD_POST, "/auth/v1/logout", {}, true)   # sin esperar
 	token = ""; refresco = ""; uid = ""; nombre = ""; expira = 0.0; ultimo_puesto = 0
+	nube_lista = false
 	_guardar()
 	sesion_cambiada.emit()
 
@@ -163,7 +171,10 @@ func _guardar_sesion(d: Dictionary, nom: String) -> void:
 	token = String(d.get("access_token", ""))
 	refresco = String(d.get("refresh_token", ""))
 	expira = Time.get_unix_time_from_system() + float(d.get("expires_in", 3600))
-	uid = String(d.get("user", {}).get("id", ""))
+	var nuevo_uid := String(d.get("user", {}).get("id", ""))
+	if nuevo_uid != uid:
+		nube_lista = false   # otra cuenta: primero hay que bajar y combinar su progreso
+	uid = nuevo_uid
 	nombre = nom.to_upper()
 	if nombre != "" and Progreso.piloto != nombre:
 		Progreso.cambiar_piloto(nombre)   # el nombre local sigue al de la cuenta
@@ -247,6 +258,35 @@ func _enviar_pendientes() -> void:
 		if not r.ok and r.get("codigo", 0) == 0:
 			pendientes.append(p)
 	_guardar()
+
+# ---------------------------------------------------------------- progreso en la nube
+## Baja el progreso de la cuenta, lo combina con el de este dispositivo y sube el resultado.
+## Hasta que esto sale bien no se sube nada (no se pisa la nube con una copia vieja).
+func sincronizar_progreso() -> Dictionary:
+	if not conectado():
+		return _fallo("sin sesión")
+	var r := await _rpc("cargar_progreso", {}, true)
+	if not r.ok:
+		return r
+	Progreso.combinar(r.datos if typeof(r.datos) == TYPE_DICTIONARY else {}, uid)
+	nube_lista = true
+	var s := await subir_progreso()
+	progreso_sincronizado.emit()
+	return s
+
+## Progreso.guardar() avisa aquí: se sube un par de segundos después, una vez por ráfaga.
+func progreso_cambiado() -> void:
+	if not conectado() or not nube_lista or _subida_en_espera or not Progreso.guardado_activo:
+		return
+	_subida_en_espera = true
+	await get_tree().create_timer(2.0).timeout
+	_subida_en_espera = false
+	subir_progreso()
+
+func subir_progreso() -> Dictionary:
+	if not conectado() or not nube_lista:
+		return _fallo("sin sesión")
+	return await _rpc("guardar_progreso", {"p_datos": Progreso.datos_nube()}, true)
 
 # ---------------------------------------------------------------- HTTP
 func _rpc(funcion: String, args: Dictionary, con_sesion := false) -> Dictionary:

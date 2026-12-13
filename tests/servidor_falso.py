@@ -14,6 +14,7 @@ tokens = {}       # access -> (uid, vence)
 refrescos = {}    # refresh -> uid
 perfiles = {}     # uid -> {...}
 partidas = []     # dicts
+progresos = {}    # uid -> datos (guardado en la nube)
 
 def sesion(uid, vida=3600):
     acc, ref = uuid.uuid4().hex, uuid.uuid4().hex
@@ -145,6 +146,15 @@ class H(BaseHTTPRequestHandler):
                     mejor_tiempo=max((p["tiempo"] for p in suyas), default=0), max_jefes=max((p["jefes"] for p in suyas), default=0),
                     max_nivel=max((p["nivel"] for p in suyas), default=0), puesto=None if mejor is None else puesto_de(mejor),
                     ultimas=[dict(puntaje=p["puntaje"], tiempo=p["tiempo"], nivel=p["nivel"], jefes=p["jefes"], nave=p["nave"], creado=p["creado_txt"]) for p in ult]))
+            if f in ("guardar_progreso", "cargar_progreso"):
+                if not uid:
+                    return self.responder(401, {"message": "permission denied for function " + f})
+                if f == "cargar_progreso":
+                    return self.responder(200, progresos.get(uid))
+                if not isinstance(cuerpo.get("p_datos"), dict) or len(json.dumps(cuerpo["p_datos"])) > 32000:
+                    return self.responder(400, {"code": "P0001", "message": "progreso no válido"})
+                progresos[uid] = cuerpo["p_datos"]
+                return self.responder(200, None)
             if f == "registrar_partida":
                 if not uid:
                     return self.responder(401, {"message": "sin sesion"})
