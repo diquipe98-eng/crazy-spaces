@@ -105,3 +105,7 @@ environment/defaults/default_clear_color=Color(0.0117647, 0.0156863, 0.0392157, 
 [audio]
 
 buses/default_bus_layout="res://default_bus_layout.tres"
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/crisol/plugin.cfg")
